@@ -122,7 +122,7 @@ export default function HeroMetricsRow({
               </div>
               <div>
                 <span className="font-mono text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Relative Humidity
+                  Humidity
                 </span>
                 <span className="text-[11px] font-mono text-slate-500 block">SHT31 SENSOR</span>
               </div>

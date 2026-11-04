@@ -177,9 +177,6 @@ export default function FullDayTrendCard({
         <div>
           <div className="flex items-center gap-3">
             <h2 className="text-lg font-bold text-white tracking-tight">{title}</h2>
-            <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-cyan-300 font-mono text-xs">
-              {liveBadgeLabel}
-            </span>
           </div>
         </div>
         <div className="flex items-center gap-2">

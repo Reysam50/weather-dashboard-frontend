@@ -6,11 +6,8 @@ export default function SynopticOutlookCard({ extras }: { extras: LiveTelemetryE
       <div className="flex items-center justify-between pb-4 border-b border-border-line">
         <div className="flex items-center gap-2.5">
           <span className="material-symbols-outlined text-[20px] text-secondary">cloud_sync</span>
-          <h3 className="font-bold text-white text-base tracking-tight">SYNOPTIC 7-DAY OUTLOOK</h3>
+          <h3 className="font-bold text-white text-base tracking-tight">7-DAY OUTLOOK</h3>
         </div>
-        <span className="px-2 py-0.5 rounded bg-card-bg-subtle text-amber-300 font-mono text-[11px]">
-          ECMWF / GFS
-        </span>
       </div>
 
       <div className="grid grid-cols-7 gap-1.5 my-5 font-mono text-center">

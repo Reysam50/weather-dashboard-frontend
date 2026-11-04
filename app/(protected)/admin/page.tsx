@@ -237,20 +237,12 @@ export default function AdminPage() {
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-[18px] text-primary-container">shield_lock</span>
             <span className="text-primary-container font-bold tracking-wider">
-              SECURITY &amp; ACCESS GOVERNANCE // RBAC-OPS
+              SECURITY &amp; ACCESS GOVERNANCE
             </span>
-          </div>
-          <span className="text-slate-600">|</span>
-          <div className="flex items-center gap-1.5 text-on-surface-variant text-[11px]">
-            <span className="material-symbols-outlined text-[14px] text-secondary">verified_user</span>
-            <span>AUTH PROTOCOL: OIDC / mTLS VALIDATED</span>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-card-bg-subtle">
-            <span className="w-2 h-2 rounded-full bg-primary-container animate-pulse" />
-            <span className="text-[11px] font-semibold text-primary-container">SYSTEM HEALTH: OPTIMAL</span>
-          </div>
+          
           <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/20 text-secondary font-semibold">
             {ROLE_LABELS[user.role]}
           </span>

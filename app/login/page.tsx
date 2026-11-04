@@ -91,9 +91,6 @@ export default function LoginPage() {
               <span className="text-sm font-bold tracking-tight text-white uppercase">
                 Y-NAXII Meteorological Intelligence
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-card-bg-subtle font-mono text-[9px] text-on-surface-variant">
-                V4.8-SEC
-              </span>
             </div>
             <span className="text-[11px] font-mono text-on-surface-variant">
               Automatic Weather Station (AWS) Telemetry Network
@@ -113,7 +110,7 @@ export default function LoginPage() {
           <div className="bg-card-bg rounded-xl border border-border-line p-4 overflow-hidden">
             <WeatherStationIllustration />
             <span className="font-mono text-[10px] text-on-surface-variant block text-center mt-2">
-              Observation Site — Zomba Plateau Ridge
+              Observation Site
             </span>
           </div>
         </div>
@@ -122,7 +119,7 @@ export default function LoginPage() {
         <div className="bg-card-bg rounded-2xl border border-border-line p-6 flex flex-col gap-5">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <span className="px-2.5 py-1 rounded bg-error/15 border border-error/30 text-error font-mono text-[10px] font-bold uppercase">
-              Restricted Level-4
+              Login
             </span>
             <span className="flex items-center gap-1.5 font-mono text-[11px] text-on-surface-variant">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -182,7 +179,7 @@ export default function LoginPage() {
                 required
                 autoFocus
                 autoComplete="username"
-                placeholder="you@yournaxii.com"
+                placeholder="you@gmail.com"
                 className="w-full bg-[#080c14] border border-border-line rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
               />
             </label>
@@ -198,6 +195,7 @@ export default function LoginPage() {
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 autoComplete="current-password"
+                placeholder="password"
                 className="w-full bg-[#080c14] border border-border-line rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-cyan-400"
               />
             </label>

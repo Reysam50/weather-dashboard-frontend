@@ -60,13 +60,7 @@ export default function StationSummaryCards({
                 </span>
                 <span className="font-bold text-white text-sm">{station.name}</span>
               </div>
-              <span
-                className={`font-mono text-[10px] px-2 py-0.5 rounded uppercase font-bold ${
-                  offline ? "bg-error/15 text-error" : "bg-card-bg-subtle text-primary-container"
-                }`}
-              >
-                {offline ? `Offline (${hydrated ? formatOfflineDuration(station.lastSeenAt) : "…"})` : `AWS #${station.id.padStart(2, "0")} // ${hw.terrainLabel}`}
-              </span>
+
             </div>
 
             <div className="grid grid-cols-2 gap-3 items-end pt-1 font-mono">

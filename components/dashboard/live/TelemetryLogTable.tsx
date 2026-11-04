@@ -5,7 +5,7 @@ import type { LiveTelemetryExtras } from "@/lib/liveTelemetryData";
 import { useHydrated } from "@/lib/useHydrated";
 import { OfflineCardBody } from "@/components/layout/OfflineCardBody";
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 10;
 
 export default function TelemetryLogTable({ extras }: { extras: LiveTelemetryExtras }) {
   const hydrated = useHydrated();
@@ -36,7 +36,6 @@ export default function TelemetryLogTable({ extras }: { extras: LiveTelemetryExt
       "Minute Rain (mm/min)",
       "Wind Speed (km/h)",
       "Wind Dir (deg)",
-      "QA Status",
     ];
     const rows = extras.ingestLog.map((row) => [
       row.time,
@@ -48,7 +47,6 @@ export default function TelemetryLogTable({ extras }: { extras: LiveTelemetryExt
       row.minuteRain_mm,
       row.windSpeedKmh,
       row.windDirectionDeg,
-      row.qaOk ? "OK" : "GAP",
     ]);
     const csv = [header, ...rows].map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -66,11 +64,8 @@ export default function TelemetryLogTable({ extras }: { extras: LiveTelemetryExt
         <div>
           <div className="flex items-center gap-3">
             <h2 className="text-lg font-bold text-white tracking-tight">
-              TELEMETRY INGEST ARCHIVE • HIGH-PRECISION LOG
+              TELEMETRY INGEST LOG
             </h2>
-            <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-cyan-300 font-mono text-xs">
-              LIVE SSE VERIFIED
-            </span>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
@@ -156,7 +151,6 @@ export default function TelemetryLogTable({ extras }: { extras: LiveTelemetryExt
               <th className="py-3.5 px-5 text-center align-middle whitespace-normal">Minute Rain (mm/min)</th>
               <th className="py-3.5 px-5 text-center align-middle whitespace-normal">Wind Speed (km/h)</th>
               <th className="py-3.5 px-5 text-center align-middle whitespace-normal">Wind Dir (°)</th>
-              <th className="py-3.5 px-5 text-center align-middle whitespace-normal">Sensor QA Status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border-line text-slate-300">
@@ -183,17 +177,6 @@ export default function TelemetryLogTable({ extras }: { extras: LiveTelemetryExt
                   <td className="py-4 px-5 text-right text-white">{row.minuteRain_mm?.toFixed(2) ?? "—"}</td>
                   <td className="py-4 px-5 text-right text-emerald-300">{row.windSpeedKmh?.toFixed(1) ?? "—"}</td>
                   <td className="py-4 px-5 text-right text-slate-300">{row.windDirectionDeg !== null ? `${row.windDirectionDeg}°` : "—"}</td>
-                  <td className="py-4 px-5 text-center">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold text-[10px] ${
-                        row.qaOk
-                          ? "bg-emerald-500/10 border border-emerald-500/20 text-emerald-400"
-                          : "bg-rose-500/10 border border-rose-500/20 text-rose-400"
-                      }`}
-                    >
-                      {row.qaOk ? "OK" : "GAP"}
-                    </span>
-                  </td>
                 </tr>
               );
             })}

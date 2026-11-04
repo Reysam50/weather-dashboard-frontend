@@ -62,7 +62,7 @@ export default function DualGaugeRainfallCard({
         <div>
           <div className="flex items-center gap-3">
             <h2 className="text-lg font-bold text-white tracking-tight">
-              DUAL-GAUGE RAINFALL // RATE VS. CUMULATIVE
+              DUAL-GAUGE RAINFALL
             </h2>
             <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-mono text-xs font-semibold">
               G1 • G2 SYNC (±{settings.rainGaugeVarianceTolerancePct}% TOLERANCE)

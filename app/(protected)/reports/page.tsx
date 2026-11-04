@@ -65,25 +65,13 @@ export default function ReportsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 rounded-2xl bg-card-bg border border-border-line font-mono text-xs">
         <span className="flex items-center gap-1.5 text-primary-container font-semibold uppercase tracking-wider">
           <span className="material-symbols-outlined text-[16px]">dns</span>
-          Telemetry Ingest / Archival Pipeline
+          Telemetry Archive
         </span>
-        <div className="flex items-center gap-4 text-on-surface-variant">
-          <span>
-            STORAGE ROOT: <strong className="text-white">/var/data/reports/</strong>
-          </span>
-          <span className="flex items-center gap-1.5 text-emerald-400 font-semibold">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            BACKFILL BUFFER: 100% READY (0 LOSS)
-          </span>
-        </div>
       </div>
 
       <div>
         <div className="flex items-center gap-3">
           <h1 className="text-2xl font-bold text-white tracking-tight">Data Export &amp; Automated Reporting</h1>
-          <span className="px-2.5 py-0.5 rounded-full bg-primary-container/15 border border-primary-container/30 text-primary-container font-mono text-[11px] font-bold">
-            ZERO LOSS DEDUPLICATION
-          </span>
         </div>
       </div>
 

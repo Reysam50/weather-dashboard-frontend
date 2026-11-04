@@ -200,39 +200,19 @@ export default function ComparePage() {
             <span className="material-symbols-outlined text-[16px]">grid_view</span>
             STATION COMPARISON GRID
           </span>
-          {primary && (
-            <span className="text-on-surface-variant">
-              PRIMARY NODE: <strong className="text-white">{primary.name}</strong> ({primary.latitude.toFixed(3)}°,{" "}
-              {primary.longitude.toFixed(3)}°)
-            </span>
-          )}
-          {primary && (
-            <span className="text-on-surface-variant">
-              GATEWAY: <strong className="text-white">{getStationHardware(primary.id).gatewayLabel}</strong>
-            </span>
-          )}
         </div>
-        <span className="flex items-center gap-1.5 text-emerald-400 font-semibold">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          {onlineStations.length}/{selectedStations.length} LIVE TRANSMIT: SYNC OK
-        </span>
+
       </div>
 
       {/* Title + control ribbon */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
-          <p className="font-mono text-[11px] text-on-surface-variant uppercase tracking-wider">
-            Regional Operations / Malawi Southern AWS Grid / Synchronized Analysis
-          </p>
           <div className="flex items-center gap-3 mt-1">
             <h1 className="text-2xl font-bold text-white tracking-tight">Multi-Station Synchronized Analysis</h1>
-            <span className="px-2.5 py-0.5 rounded-full bg-primary-container/15 border border-primary-container/30 text-primary-container font-mono text-[11px] font-bold">
-              {selectedStations.length > 1 ? "DUAL SYNCHRONOUS INGEST" : "SINGLE NODE"}
-            </span>
           </div>
           <p className="text-sm text-on-surface-variant mt-1 max-w-2xl">
-            Real-time synchronized telemetry, topographic comparison, and anomaly correlation across the
-            selected Automatic Weather Station (AWS) network.
+            Real-time synchronized telemetry and topographic comparison
+            selected Weather Station (AWS) network.
           </p>
         </div>
 
@@ -300,7 +280,6 @@ export default function ComparePage() {
         onRemove={toggleStation}
       />
 
-      <FindingsRibbon findings={findings} />
 
       {selectedStations.length === 0 ? (
         <div className="bg-card-bg rounded-2xl border border-border-line p-10 text-center text-on-surface-variant">
@@ -324,11 +303,9 @@ export default function ComparePage() {
       ) : (
         <>
           <MultiStationTrendChart
-            title={`Air Temperature (°C) — Multi-Station Trend${heroDays ? ` (${heroDays}d)` : ""}`}
+            title={`Air Temperature (°C)${heroDays ? ` (${heroDays}d)` : ""}`}
             subtitle={
-              heroDays
-                ? `Daily average // last ${heroDays} days`
-                : `Continuous synchronized rolling telemetry // ${fullDayHourLabels[0] ?? ""} to ${fullDayHourLabels[fullDayHourLabels.length - 1] ?? ""} CAT (1-hr resolution)`
+              ``
             }
             series={heroSeries}
             unit="°C"
@@ -340,8 +317,8 @@ export default function ComparePage() {
           {!heroDays && humiditySeries.length > 0 && pressureSeries.length > 0 && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <MultiStationTrendChart
-                title="Relative Humidity (%) — Comparison"
-                subtitle="Valley basin moisture trap vs mountain windward condensation"
+                title="Relative Humidity (%)"
+                subtitle=""
                 series={humiditySeries}
                 unit="%"
                 hourLabels={fullDayHourLabels}
@@ -353,8 +330,8 @@ export default function ComparePage() {
                 }
               />
               <MultiStationTrendChart
-                title="Pressure — Station Comparison (QNH hPa)"
-                subtitle="Sea-level adjusted synoptic front progression"
+                title="Pressure (hPa)"
+                subtitle=""
                 series={pressureSeries}
                 unit=" hPa"
                 hourLabels={fullDayHourLabels}
@@ -366,8 +343,8 @@ export default function ComparePage() {
                 }
               />
               <MultiStationTrendChart
-                title="Rainfall (mm) — Comparison"
-                subtitle="Cumulative rolling accumulation across the selected stations"
+                title="Rainfall (mm)"
+                subtitle=""
                 series={rainSeries}
                 unit=" mm"
                 hourLabels={fullDayHourLabels}
@@ -380,8 +357,8 @@ export default function ComparePage() {
                 }
               />
               <MultiStationTrendChart
-                title="Wind Speed (km/h) — Comparison"
-                subtitle="Sustained wind speed across the selected stations"
+                title="Wind Speed (km/h)"
+                subtitle=""
                 series={windSpeedSeries}
                 unit=" km/h"
                 hourLabels={fullDayHourLabels}
@@ -397,8 +374,8 @@ export default function ComparePage() {
 
           {!heroDays && windDirectionSeries.length > 0 && (
             <MultiStationTrendChart
-              title="Wind Direction (°) — Comparison"
-              subtitle="Compass heading, 0-360° — a wrap from 360° back to 0° is a bearing crossing due north, not a drop to calm"
+              title="Wind Direction (°)"
+              subtitle=""
               series={windDirectionSeries}
               unit="°"
               hourLabels={fullDayHourLabels}

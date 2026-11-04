@@ -9,22 +9,6 @@ export default function FindingsRibbon({ findings }: { findings: Finding[] }) {
         <div className="flex items-center justify-center w-8 h-8 rounded bg-card-bg-subtle text-secondary">
           <span className="material-symbols-outlined text-[20px]">insights</span>
         </div>
-        <span className="font-mono text-xs uppercase text-white font-bold tracking-wider">
-          Atmospheric Diagnostics &amp; Findings
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center gap-2.5">
-        {findings.map((f) => (
-          <div
-            key={f.label}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-card-bg shadow-sm"
-          >
-            <span className={`material-symbols-outlined text-[16px] ${f.color}`}>{f.icon}</span>
-            <span className="font-mono text-[11px] text-slate-200">
-              <strong className={`${f.color} font-semibold`}>{f.label}:</strong> {f.text}
-            </span>
-          </div>
-        ))}
       </div>
     </div>
   );

@@ -52,7 +52,7 @@ export default function SettingsPanel({ draft, onChange }: SettingsPanelProps) {
               />
               <div>
                 <div className={`text-xs font-mono font-semibold ${draft.mapTheme === "dark" ? "text-primary-container" : "text-white"}`}>
-                  Dark Tactical
+                  Dark Theme
                 </div>
                 <div className="text-[10px] text-on-surface-variant font-mono">
                   High-contrast slate foundation with cyan/amber highlights.
@@ -80,7 +80,7 @@ export default function SettingsPanel({ draft, onChange }: SettingsPanelProps) {
               />
               <div>
                 <div className={`text-xs font-mono font-semibold ${draft.mapTheme === "light" ? "text-primary-container" : "text-white"}`}>
-                  Light Monolith
+                  Light Theme
                 </div>
                 <div className="text-[10px] text-on-surface-variant font-mono">
                   Calibrated low-reflection theme for daylight control towers.
@@ -111,10 +111,6 @@ export default function SettingsPanel({ draft, onChange }: SettingsPanelProps) {
           <span className="material-symbols-outlined text-[20px] text-secondary">tune</span>
           <h2 className="text-sm font-bold text-white">Sensor &amp; QA Tolerances</h2>
         </div>
-        <p className="text-xs text-on-surface-variant">
-          Feed the Live Dashboard&apos;s Sensor Agreement panel and dual-gauge rainfall check —
-          applies immediately, everywhere, once published.
-        </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <label className="block">
             <span className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">
@@ -173,7 +169,6 @@ export default function SettingsPanel({ draft, onChange }: SettingsPanelProps) {
               : "REGIONAL BOUNDING BOX: no stations"}
           </span>
         </div>
-        <span className="font-mono text-[11px] text-secondary">CALIBRATED COORD SYSTEM: WGS-84 / UTM ZONE 36S</span>
       </div>
     </div>
   );

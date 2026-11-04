@@ -126,7 +126,7 @@ export default function DashboardPage() {
           <DiurnalCycleCard data={view} extras={extras} />
           <DualGaugeRainfallCard data={view} extras={extras} />
           <FullDayTrendCard
-            title="RELATIVE HUMIDITY // FULL DIURNAL CYCLE"
+            title="HUMIDITY"
             sensorLabel="SHT31"
             unit="%"
             trend={view.fullDayHumidityTrend}
@@ -142,7 +142,7 @@ export default function DashboardPage() {
             ]}
           />
           <FullDayTrendCard
-            title="BAROMETRIC PRESSURE // FULL DIURNAL CYCLE"
+            title="BAROMETRIC PRESSURE"
             sensorLabel="BMP360"
             unit=" hPa"
             trend={view.fullDayPressureTrend}
@@ -156,7 +156,7 @@ export default function DashboardPage() {
             ]}
           />
           <FullDayTrendCard
-            title="WIND DIRECTION // FULL DIURNAL CYCLE"
+            title="WIND DIRECTION"
             sensorLabel="Wind Vane"
             unit="°"
             trend={view.fullDayWindDirectionTrend}
