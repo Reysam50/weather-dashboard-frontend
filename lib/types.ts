@@ -48,6 +48,26 @@ export interface StationReading {
 
   windSpeedKmh: number | null;
   windDirectionDeg: number | null;
+
+  /** Lowest/highest within a bucket. Only filled when history or compare is
+   * requested with `extremes=1` at a non-minute resolution. */
+  airTempMin?: number | null;
+  airTempMax?: number | null;
+  humidityMin?: number | null;
+  humidityMax?: number | null;
+  pressureMin?: number | null;
+  pressureMax?: number | null;
+  windSpeedMin?: number | null;
+  windSpeedMax?: number | null;
+}
+
+/** Per-station offsets, already applied by the backend to every value it
+ * returns. Never add them again on the frontend. */
+export interface StationCalibration {
+  tempOffsetC: number;
+  pressureOffsetHpa: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
 }
 
 /**
@@ -61,6 +81,9 @@ export interface Station {
   latitude: number;
   longitude: number;
   particleDeviceId: string;
+  /** Metres above sea level; null = not recorded. */
+  elevationM: number | null;
+  calibration: StationCalibration;
   status: "online" | "offline";
   lastSeenAt: string | null;
 }

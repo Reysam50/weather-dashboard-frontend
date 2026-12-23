@@ -6,7 +6,7 @@ import { computeMetricStats, type MetricStats } from "./comparisonMetrics";
 export type ReadingsByStation = Record<string, StationReading[]>;
 
 type NumericField = {
-  [K in keyof StationReading]: StationReading[K] extends number | null ? K : never;
+  [K in keyof StationReading]-?: StationReading[K] extends number | null ? K : never;
 }[keyof StationReading];
 
 /** Non-null values of one field across a station's readings — gaps are

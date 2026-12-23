@@ -12,6 +12,13 @@ interface ApiStation {
   latitude: number;
   longitude: number;
   particle_device_id: string;
+  elevation_m?: number | null;
+  calibration?: {
+    temp_offset_c: number;
+    pressure_offset_hpa: number;
+    updated_at: string | null;
+    updated_by: string | null;
+  };
   status: "online" | "offline";
   last_seen_at: string | null;
 }
@@ -23,6 +30,13 @@ export function mapStation(s: ApiStation): Station {
     latitude: s.latitude,
     longitude: s.longitude,
     particleDeviceId: s.particle_device_id,
+    elevationM: s.elevation_m ?? null,
+    calibration: {
+      tempOffsetC: s.calibration?.temp_offset_c ?? 0,
+      pressureOffsetHpa: s.calibration?.pressure_offset_hpa ?? 0,
+      updatedAt: s.calibration?.updated_at ?? null,
+      updatedBy: s.calibration?.updated_by ?? null,
+    },
     status: s.status,
     lastSeenAt: s.last_seen_at,
   };
@@ -59,6 +73,15 @@ export interface ApiStationReading {
   // wind is shown.
   wind_speed_kmh?: number | null;
   wind_direction_deg?: number | null;
+  // Present only with `extremes=1` at a non-minute resolution.
+  air_temp_min?: number | null;
+  air_temp_max?: number | null;
+  humidity_min?: number | null;
+  humidity_max?: number | null;
+  pressure_min?: number | null;
+  pressure_max?: number | null;
+  wind_speed_kmh_min?: number | null;
+  wind_speed_kmh_max?: number | null;
 }
 
 /** Every field defaults to `null` rather than throwing when the backend
@@ -89,6 +112,14 @@ export function mapReading(r: ApiStationReading): StationReading {
     rollAvgRain_mm: r.roll_avg_rain_mm ?? null,
     windSpeedKmh: r.wind_speed_kmh ?? null,
     windDirectionDeg: r.wind_direction_deg ?? null,
+    airTempMin: r.air_temp_min ?? null,
+    airTempMax: r.air_temp_max ?? null,
+    humidityMin: r.humidity_min ?? null,
+    humidityMax: r.humidity_max ?? null,
+    pressureMin: r.pressure_min ?? null,
+    pressureMax: r.pressure_max ?? null,
+    windSpeedMin: r.wind_speed_kmh_min ?? null,
+    windSpeedMax: r.wind_speed_kmh_max ?? null,
   };
 }
 

@@ -70,7 +70,7 @@ const round1 = (n: number) => Number(n.toFixed(1));
 const round2 = (n: number) => Number(n.toFixed(2));
 
 type NumericField = {
-  [K in keyof StationReading]: StationReading[K] extends number | null ? K : never;
+  [K in keyof StationReading]-?: StationReading[K] extends number | null ? K : never;
 }[keyof StationReading];
 
 /** Drops readings where this field is null rather than plotting a fake 0
