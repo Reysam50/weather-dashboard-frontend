@@ -42,6 +42,11 @@ export class DashboardSocket {
     if (typeof WebSocket === "undefined") return; // SSR guard
     this.manuallyClosed = false;
     if (this.ws && this.connectionState !== "closed") return; // already connecting/open
+    // Drop any pending retry, or it would open a second socket later.
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.openSocket();
   }
 
@@ -53,6 +58,13 @@ export class DashboardSocket {
     }
     this.ws?.close();
     this.ws = null;
+    this.subscribedStations.clear();
+    this.reconnectAttempt = 0;
+    this.setConnectionState("closed");
+  }
+
+  getConnectionState(): SocketConnectionState {
+    return this.connectionState;
   }
 
   /**

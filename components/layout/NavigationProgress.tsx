@@ -9,8 +9,8 @@ import { usePathname } from "next/navigation";
  * Next only swaps the page once the next route has loaded (in dev it may
  * still be compiling it), so the old screen used to just sit there with no
  * sign the click registered. This listens for clicks on internal links and
- * immediately shows a progress bar along the top plus a small "Loading"
- * chip and a busy cursor; they finish as soon as the pathname changes.
+ * immediately shows a progress bar along the top and a busy cursor; they
+ * finish as soon as the pathname changes.
  *
  * It works on every <Link> / <a> in the app (header tabs, mobile nav, any
  * future link) without each one needing its own pending state. It
@@ -98,7 +98,6 @@ export default function NavigationProgress() {
     <>
       <style>{`
         @keyframes nav-progress-grow { from { width: 0%; } to { width: 88%; } }
-        @keyframes nav-progress-spin { to { transform: rotate(360deg); } }
       `}</style>
       <div
         role="progressbar"
@@ -114,18 +113,6 @@ export default function NavigationProgress() {
           }
         />
       </div>
-      {phase === "loading" && (
-        <div
-          role="status"
-          className="fixed top-3 right-3 z-[2000] flex items-center gap-2 px-3 py-1.5 rounded-full bg-card-bg-subtle/95 border border-border-line shadow-lg font-mono text-[11px] text-white pointer-events-none"
-        >
-          <span
-            className="inline-block w-3 h-3 rounded-full border-2 border-primary-container border-t-transparent"
-            style={{ animation: "nav-progress-spin 0.7s linear infinite" }}
-          />
-          Loading…
-        </div>
-      )}
     </>
   );
 }

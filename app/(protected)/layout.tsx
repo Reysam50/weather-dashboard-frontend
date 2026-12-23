@@ -12,6 +12,7 @@ import { AuthProvider, type AuthUser } from "@/lib/AuthContext";
 import { NotificationsProvider } from "@/lib/NotificationsContext";
 import { getMockSession } from "@/lib/mockSession";
 import ChangePasswordModal from "@/components/auth/ChangePasswordModal";
+import PageLoader from "@/components/layout/PageLoader";
 import { PAGE_CONTAINER } from "@/lib/layout";
 
 /**
@@ -130,11 +131,7 @@ export default function ProtectedLayout({
   }, [authState, user, pathname, router]);
 
   if (authState === "checking" || !user) {
-    return (
-      <div className="min-h-screen flex items-center justify-center text-gray-500 text-sm">
-        Loading…
-      </div>
-    );
+    return <PageLoader fullScreen />;
   }
 
   if (user.mustChangePassword) {
@@ -148,11 +145,12 @@ export default function ProtectedLayout({
 
   return (
     <AuthProvider user={user} isRealSession={isRealSession}>
-      <StationProvider>
-        <NotificationsProvider>
-          <AdminSettingsProvider>
-            {/* Top progress bar + "Loading…" chip the moment any link is clicked,
-                until the new screen renders — see NavigationProgress.tsx. */}
+      {/* Settings sit above the station store, which reads the offline duration. */}
+      <AdminSettingsProvider>
+        <StationProvider>
+          <NotificationsProvider>
+            {/* Top progress bar the moment any link is clicked, until the new
+                screen renders — see NavigationProgress.tsx. */}
             <NavigationProgress />
             {/* AppHeader now carries the primary nav tabs itself (the redesign
                 merges what used to be AppHeader + AppNav into one bar) — see
@@ -166,9 +164,9 @@ export default function ProtectedLayout({
                 this content area always line up — see lib/layout.ts. */}
             <main className={`${PAGE_CONTAINER} py-8 pb-24 lg:pb-8`}>{children}</main>
             <MobileNav />
-          </AdminSettingsProvider>
-        </NotificationsProvider>
-      </StationProvider>
+          </NotificationsProvider>
+        </StationProvider>
+      </AdminSettingsProvider>
     </AuthProvider>
   );
 }

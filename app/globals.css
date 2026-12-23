@@ -14,10 +14,17 @@ body {
 /* ==========================================================================
    Material Symbols Outlined — required base rule
    ========================================================================== */
-/* Google's font stylesheet (linked in app/layout.tsx) only defines the
-   @font-face; without this rule the icon font renders as literal text
-   ("radar", "device_thermostat", …) instead of glyphs. Standard rule from
-   Google's own Material Symbols usage guide. */
+/* The font file is in app/fonts. Without these two rules icons render as
+   literal text ("radar", "device_thermostat", …) instead of glyphs.
+   "block" hides that text while the file is still loading. */
+@font-face {
+  font-family: "Material Symbols Outlined";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: block;
+  src: url("./fonts/MaterialSymbolsOutlined.woff2") format("woff2");
+}
+
 .material-symbols-outlined {
   font-family: "Material Symbols Outlined";
   font-weight: normal;

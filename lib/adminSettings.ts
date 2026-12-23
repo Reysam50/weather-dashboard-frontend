@@ -1,4 +1,5 @@
 import { apiFetch } from "./api";
+import { DEFAULT_STATION_DAY_START, isValidDayStart } from "./stationDay";
 
 const STORAGE_KEY = "admin-settings";
 
@@ -11,12 +12,22 @@ export interface AdminSettings {
   /** Max acceptable % difference between the two rain gauges before the
    * dashboard's dual-gauge card flags a variance warning. */
   rainGaugeVarianceTolerancePct: number;
+  /** "HH:MM" CAT: when a station day starts. */
+  stationDayStart: string;
+  /** A station is offline after this long without a reading (1-1440). Only
+   * the Technical Team can change it. */
+  offlineThresholdMinutes: number;
+  /** The same duration in seconds. Read-only: the server derives it. */
+  offlineThresholdSeconds: number;
 }
 
 export const DEFAULT_SETTINGS: AdminSettings = {
   mapTheme: "dark",
   sensorAgreementToleranceC: 0.8,
   rainGaugeVarianceTolerancePct: 5,
+  stationDayStart: DEFAULT_STATION_DAY_START,
+  offlineThresholdMinutes: 5,
+  offlineThresholdSeconds: 300,
 };
 
 /**
@@ -33,6 +44,13 @@ export interface ApiSettings {
   basemap?: "dark" | "light" | "satellite";
   sensorAgreementToleranceC?: number;
   rainGaugeVarianceTolerancePct?: number;
+  stationDayStart?: string;
+  offlineThresholdMinutes?: number;
+  offlineThresholdSeconds?: number;
+}
+
+function isThresholdMinutes(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 1440;
 }
 
 /** Overlays what the server returned onto `base`. A field the server didn't
@@ -40,7 +58,14 @@ export interface ApiSettings {
  * "satellite" has no UI yet (Settings shows it as coming soon), so it
  * falls back to the dark map. */
 export function settingsFromApi(raw: ApiSettings, base: AdminSettings): AdminSettings {
+  const offlineThresholdMinutes = isThresholdMinutes(raw.offlineThresholdMinutes)
+    ? raw.offlineThresholdMinutes
+    : base.offlineThresholdMinutes;
+  const seconds = raw.offlineThresholdSeconds;
   return {
+    stationDayStart: isValidDayStart(raw.stationDayStart) ? raw.stationDayStart : base.stationDayStart,
+    offlineThresholdMinutes,
+    offlineThresholdSeconds: typeof seconds === "number" && seconds > 0 ? seconds : offlineThresholdMinutes * 60,
     mapTheme: raw.basemap === undefined ? base.mapTheme : raw.basemap === "light" ? "light" : "dark",
     sensorAgreementToleranceC:
       typeof raw.sensorAgreementToleranceC === "number" ? raw.sensorAgreementToleranceC : base.sensorAgreementToleranceC,
@@ -51,8 +76,15 @@ export function settingsFromApi(raw: ApiSettings, base: AdminSettings): AdminSet
   };
 }
 
-export function settingsToApi(s: AdminSettings): Required<ApiSettings> {
+/** The PATCH body. The server answers 403 if anyone but the Technical Team
+ * sends the offline duration, so it is left out unless asked for. */
+export function settingsToApi(
+  s: AdminSettings,
+  { includeOfflineThreshold }: { includeOfflineThreshold: boolean }
+): ApiSettings {
   return {
+    stationDayStart: s.stationDayStart,
+    ...(includeOfflineThreshold ? { offlineThresholdMinutes: s.offlineThresholdMinutes } : {}),
     basemap: s.mapTheme,
     sensorAgreementToleranceC: s.sensorAgreementToleranceC,
     rainGaugeVarianceTolerancePct: s.rainGaugeVarianceTolerancePct,
@@ -67,13 +99,17 @@ export async function fetchRemoteSettings(base: AdminSettings): Promise<AdminSet
 
 /** PATCH /settings — Administrator / Technical Team only (403 otherwise).
  * Throws ApiError on failure. */
-export async function saveRemoteSettings(next: AdminSettings): Promise<AdminSettings> {
+export async function saveRemoteSettings(
+  next: AdminSettings,
+  options: { includeOfflineThreshold: boolean }
+): Promise<AdminSettings> {
   const raw = await apiFetch<ApiSettings>("/settings", {
     method: "PATCH",
-    body: JSON.stringify(settingsToApi(next)),
+    body: JSON.stringify(settingsToApi(next, options)),
   });
-  // Fields the server doesn't store yet fall back to what we just sent.
-  return settingsFromApi(raw, next);
+  // Fields the server doesn't store yet fall back to what we just sent. The
+  // seconds are derived, so never carry over the old value.
+  return settingsFromApi(raw, { ...next, offlineThresholdSeconds: next.offlineThresholdMinutes * 60 });
 }
 
 /**
