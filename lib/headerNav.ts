@@ -1,58 +1,41 @@
-import type { Role } from "./navigation";
+import type { Role } from "./mockAuth";
 
 /**
- * The redesign merges nav into the header itself and groups things
- * differently than lib/navigation.ts's 3 mobile-nav items: Station Compare
- * and Station Map are their own tabs here, matching the Stitch screens
- * multi_station_comparison_correlation_redesigned and
- * station_management_map_hardware_provisioning_redesigned. This is the
- * header's OWN source of truth — kept separate from NAV_ITEMS (used by
- * MobileNav.tsx) rather than merged into it, since the two navs genuinely
- * disagree on how many top-level destinations there are.
- *
- * Station Compare and Station Map both now have real routes (see
- * app/(protected)/compare/page.tsx and app/(protected)/stations/page.tsx).
+ * The one list of top-level destinations, used by the header tabs, the mobile
+ * bottom nav and the route gate in app/(protected)/layout.tsx.
  */
 export interface HeaderNavItem {
   href: string;
   label: string;
+  /** Material Symbols icon name. */
+  icon: string;
   dataPath: string;
   roles: Role[];
 }
 
+const EVERYONE: Role[] = ["station_operator", "administrator", "technical_team"];
+const STAFF: Role[] = ["administrator", "technical_team"];
+
 export const HEADER_NAV_ITEMS: HeaderNavItem[] = [
-  {
-    href: "/dashboard",
-    label: "Live",
-    dataPath: "live-dashboard",
-    roles: ["station_operator", "administrator", "technical_team"],
-  },
-  {
-    href: "/compare",
-    label: "Compare",
-    dataPath: "multi-station-comparison",
-    roles: ["administrator", "technical_team"],
-  },
-  {
-    href: "/reports",
-    label: "Reports",
-    dataPath: "reports-export",
-    roles: ["station_operator", "administrator", "technical_team"],
-  },
-  {
-    href: "/stations",
-    label: "Map",
-    dataPath: "station-management-map",
-    roles: ["administrator", "technical_team"],
-  },
-  {
-    href: "/admin",
-    label: "Admin",
-    dataPath: "admin-access-control",
-    // Same restriction as Station Map above (stakeholder-analysis.md):
-    // Station Operator has no access to user/station administration at
-    // all, so the tab shouldn't even appear for that role, not just be
-    // disabled.
-    roles: ["administrator", "technical_team"],
-  },
+  { href: "/dashboard", label: "Live", icon: "sensors", dataPath: "live-dashboard", roles: EVERYONE },
+  { href: "/compare", label: "Compare", icon: "compare_arrows", dataPath: "multi-station-comparison", roles: STAFF },
+  { href: "/reports", label: "Reports", icon: "description", dataPath: "reports-export", roles: EVERYONE },
+  { href: "/stations", label: "Map", icon: "map", dataPath: "station-management-map", roles: STAFF },
+  { href: "/admin", label: "Admin", icon: "admin_panel_settings", dataPath: "admin-access-control", roles: STAFF },
 ];
+
+/** True on the destination itself and on anything below it.
+ *    ("/admin", "/admin") -> true    ("/admin/users", "/admin") -> true
+ *    ("/administrator", "/admin") -> false */
+export function isNavActive(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** Paths that aren't in the list are open to every signed-in user.
+ *    ("station_operator", "/compare") -> false
+ *    ("station_operator", "/reports") -> true
+ *    ("administrator", "/stations/1") -> true */
+export function roleCanOpen(role: Role, pathname: string): boolean {
+  const item = HEADER_NAV_ITEMS.find((i) => isNavActive(pathname, i.href));
+  return !item || item.roles.includes(role);
+}

@@ -1,8 +1,21 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { buildSeedNotifications, type AppNotification, type NotificationSeverity } from "./notifications";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "./AuthContext";
+import {
+  detectStatusChanges,
+  loadNotifications,
+  MAX_NOTIFICATIONS,
+  saveNotifications,
+  type AppNotification,
+  type NotificationSeverity,
+} from "./notifications";
 import { useStationContext } from "./StationContext";
+import type { StationState } from "./stationStatus";
+
+/** After the live connection opens, wait for the station list to catch up
+ * before comparing states. */
+const SETTLE_MS = 10_000;
 
 interface NotificationsContextValue {
   notifications: AppNotification[];
@@ -10,60 +23,92 @@ interface NotificationsContextValue {
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
   deleteNotification: (id: string) => void;
-  addNotification: (severity: NotificationSeverity, title: string, message: string) => void;
+  clearAll: () => void;
+  addNotification: (severity: NotificationSeverity, title: string, message: string, stationId?: string) => void;
 }
 
 const NotificationsContext = createContext<NotificationsContextValue | null>(null);
 
 export function NotificationsProvider({ children }: { children: React.ReactNode }) {
-  const { stations } = useStationContext();
-  const [notifications, setNotifications] = useState<AppNotification[]>(() => buildSeedNotifications());
-  const previousStatuses = useRef<Record<string, string>>({});
+  const { user } = useAuth();
+  const { stations, socketState } = useStationContext();
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [settled, setSettled] = useState(false);
+  const seen = useRef(new Map<string, StationState>());
 
-  function addNotification(severity: NotificationSeverity, title: string, message: string) {
-    setNotifications((prev) => [
-      { id: crypto.randomUUID(), severity, title, message, timestamp: new Date().toISOString(), read: false },
-      ...prev,
-    ]);
-  }
-
-  // Real trigger, not just a mock seed: if a watched station's status
-  // flips to offline, that's a genuine notification-worthy event. Once a
-  // backend WebSocket feed exists, this same addNotification call is
-  // what its message handler should invoke too — this effect is just
-  // today's only source of station-status changes.
+  // Load first. Saving starts only once loadedFor is set, so the first
+  // render's empty list can't overwrite what was saved.
   useEffect(() => {
-    stations.forEach((station) => {
-      const prevStatus = previousStatuses.current[station.id];
-      if (prevStatus && prevStatus !== "offline" && station.status === "offline") {
-        addNotification(
-          "critical",
-          "Station Offline",
-          `${station.name} has stopped reporting telemetry.`
-        );
-      }
-      previousStatuses.current[station.id] = station.status;
+    const saved = loadNotifications(user.id);
+    setNotifications((current) => {
+      const ids = new Set(current.map((n) => n.id));
+      return [...current, ...saved.filter((n) => !ids.has(n.id))].slice(0, MAX_NOTIFICATIONS);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stations]);
+    setLoadedFor(user.id);
+  }, [user.id]);
 
-  function markAsRead(id: string) {
+  useEffect(() => {
+    if (loadedFor === user.id) saveNotifications(user.id, notifications);
+  }, [notifications, loadedFor, user.id]);
+
+  const addNotification = useCallback(
+    (severity: NotificationSeverity, title: string, message: string, stationId?: string) => {
+      const item: AppNotification = {
+        // Not crypto.randomUUID(): it is missing on plain http (LAN) pages.
+        id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        severity,
+        title,
+        message,
+        stationId,
+        timestamp: new Date().toISOString(),
+        read: false,
+      };
+      setNotifications((prev) => [item, ...prev].slice(0, MAX_NOTIFICATIONS));
+    },
+    []
+  );
+
+  // While this browser has no live connection, silence says nothing about the
+  // station, so no alerts are raised from it.
+  useEffect(() => {
+    if (socketState !== "open") {
+      setSettled(false);
+      return;
+    }
+    const timer = setTimeout(() => setSettled(true), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [socketState]);
+
+  useEffect(() => {
+    if (!settled || socketState !== "open") return;
+    for (const e of detectStatusChanges(seen.current, stations)) {
+      addNotification(e.severity, e.title, e.message, e.stationId);
+    }
+  }, [stations, settled, socketState, addNotification]);
+
+  const markAsRead = useCallback((id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-  }
-
-  function markAllAsRead() {
+  }, []);
+  const markAllAsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-  }
-
-  function deleteNotification(id: string) {
+  }, []);
+  const deleteNotification = useCallback((id: string) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));
-  }
-
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  }, []);
+  const clearAll = useCallback(() => setNotifications([]), []);
 
   const value = useMemo(
-    () => ({ notifications, unreadCount, markAsRead, markAllAsRead, deleteNotification, addNotification }),
-    [notifications, unreadCount]
+    () => ({
+      notifications,
+      unreadCount: notifications.filter((n) => !n.read).length,
+      markAsRead,
+      markAllAsRead,
+      deleteNotification,
+      clearAll,
+      addNotification,
+    }),
+    [notifications, markAsRead, markAllAsRead, deleteNotification, clearAll, addNotification]
   );
 
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;

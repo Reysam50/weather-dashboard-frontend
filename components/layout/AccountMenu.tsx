@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { ROLE_LABELS } from "@/lib/mockAuth";
@@ -9,9 +9,12 @@ import { useStationContext } from "@/lib/StationContext";
 import { signOut } from "@/lib/logout";
 import ChangePasswordModal from "@/components/auth/ChangePasswordModal";
 
-function initials(email: string) {
-  const namePart = email.split("@")[0];
-  return namePart.slice(0, 2).toUpperCase();
+/** "Grace Banda" -> "GB", "Grace" -> "GR", no name: "j.phiri@met.mw" -> "JP". */
+function initials(name: string | undefined, email: string) {
+  const words = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  if (words.length > 1) return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+  const single = words[0] ?? email.split("@")[0].replace(/[^a-z0-9]/gi, "");
+  return single.slice(0, 2).toUpperCase();
 }
 
 /**
@@ -34,6 +37,20 @@ export default function AccountMenu() {
   const [menuPos, setMenuPos] = useState({ top: 0, right: 0 });
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current?.querySelector("button")?.focus();
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open]);
 
   const stationAccessLabel =
     user.stations === "all"
@@ -68,8 +85,10 @@ export default function AccountMenu() {
         onClick={handleToggle}
         className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-600 to-blue-500 border border-cyan-400/30 flex items-center justify-center text-white font-mono text-xs font-bold shadow-[0_0_12px_rgba(0,229,255,0.2)] flex-shrink-0"
         aria-label="Account menu"
+        aria-haspopup="dialog"
+        aria-expanded={open}
       >
-        {initials(user.email)}
+        {initials(user.name, user.email)}
       </button>
 
       {open &&
@@ -82,11 +101,17 @@ export default function AccountMenu() {
               className="fixed inset-0 z-[1150]"
             />
             <div
+              ref={menuRef}
+              role="dialog"
+              aria-label="Account menu"
               className="fixed w-64 rounded-xl bg-[#141b2e] border border-border-line shadow-2xl z-[1200] py-2 font-mono text-xs"
               style={{ top: menuPos.top, right: menuPos.right }}
             >
               <div className="px-4 py-2.5 border-b border-border-line">
-                <span className="text-white font-semibold block truncate">{user.email}</span>
+                {user.name && <span className="text-white font-semibold block truncate">{user.name}</span>}
+                <span className={`block truncate ${user.name ? "text-on-surface-variant" : "text-white font-semibold"}`}>
+                  {user.email}
+                </span>
                 <span className="text-primary-container text-[10px] block mt-0.5">{ROLE_LABELS[user.role]}</span>
               </div>
               <div className="px-4 py-2.5 border-b border-border-line">
@@ -121,4 +146,4 @@ export default function AccountMenu() {
       {showChangePassword && <ChangePasswordModal onClose={() => setShowChangePassword(false)} />}
     </div>
   );
-}
+}

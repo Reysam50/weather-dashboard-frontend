@@ -1,16 +1,16 @@
 import { apiFetch } from "./api";
 import { clearMockSession } from "./mockSession";
 
+/** Cache written by lib/adminSettings.ts. */
+const ADMIN_SETTINGS_KEY = "admin-settings";
+
 /**
- * Single place that signs the user out (POST /auth/logout, api-specification
- * §2), shared by the account menu and the forced password-change screen.
+ * Single place that signs the user out (POST /auth/logout), shared by the
+ * account menu and the forced password-change screen.
  *
- * The backend call is best-effort: the httpOnly cookie can only be cleared
- * by the server, so we always try it, but a failure (network error, already
- * expired session) must never leave the user stuck "logged in" — so the dev
- * mock session is cleared in `finally`, success or not. (Previously it was
- * only cleared when the request failed, so a stale mock session could
- * survive a successful real logout.)
+ * The backend call is best-effort: a failure must never leave the user stuck
+ * "logged in", so the local session data is cleared in `finally`. Per-user
+ * preferences (notifications:v1:*, map-layer:v1:*) are deliberately kept.
  *
  * Callers are responsible for navigating to /login afterwards.
  */
@@ -21,5 +21,10 @@ export async function signOut(): Promise<void> {
     // Ignore — see above.
   } finally {
     clearMockSession();
+    try {
+      window.localStorage.removeItem(ADMIN_SETTINGS_KEY);
+    } catch {
+      // Storage blocked — nothing was cached.
+    }
   }
 }

@@ -6,6 +6,8 @@ import type { Role } from "./mockAuth";
 export interface AuthUser {
   id: string;
   email: string;
+  /** From GET /auth/me. Absent for the dev mock session. */
+  name?: string;
   role: Role;
   /** Station IDs this user can access. "all" for administrator/technical_team
    * (per api-specification.md §2) — never enumerated as an array for them. */

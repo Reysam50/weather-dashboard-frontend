@@ -14,6 +14,7 @@ import { getMockSession } from "@/lib/mockSession";
 import ChangePasswordModal from "@/components/auth/ChangePasswordModal";
 import PageLoader from "@/components/layout/PageLoader";
 import { PAGE_CONTAINER } from "@/lib/layout";
+import { roleCanOpen } from "@/lib/headerNav";
 
 /**
  * Shared shell for every logged-in screen.
@@ -46,17 +47,11 @@ import { PAGE_CONTAINER } from "@/lib/layout";
  * password (it doesn't block other endpoints), which is an accepted
  * limitation for this phase.
  *
- * Route gating: /stations (Station Map) and /admin are Administrator and
- * Technical Team only per stakeholder-analysis.md's permission table —
- * a Station Operator landing on either (typed URL, bookmark, stale link)
- * gets bounced to /dashboard. This mirrors the same hiding already done
- * in lib/headerNav.ts, but that only hides the nav tab — it doesn't stop
- * direct navigation, which this does. Same caveat as always: this is a
- * client-side UX nicety, not the real security boundary. That's the
- * backend rejecting the request server-side, independent of this check.
+ * Route gating: which role may open which screen comes from lib/headerNav.ts
+ * (roleCanOpen). A blocked screen is never rendered: PageLoader shows until
+ * the redirect to /dashboard happens. This is a client-side convenience; the
+ * backend is the security boundary.
  */
-const RESTRICTED_PATHS = ["/stations", "/admin"];
-
 type AuthState = "checking" | "ready";
 
 /** Shape of GET /auth/me. `must_change_password` is snake_case on the wire
@@ -66,6 +61,7 @@ type AuthState = "checking" | "ready";
 interface MeResponse {
   id: string;
   email: string;
+  name?: string;
   role: AuthUser["role"];
   stations: string[] | "all";
   must_change_password?: boolean;
@@ -84,6 +80,7 @@ export default function ProtectedLayout({
 
   useEffect(() => {
     let cancelled = false;
+    const toLogin = () => router.replace(`/login?next=${encodeURIComponent(window.location.pathname)}`);
 
     apiFetch<MeResponse>("/auth/me")
       .then((me) => {
@@ -91,6 +88,7 @@ export default function ProtectedLayout({
         setUser({
           id: me.id,
           email: me.email,
+          name: me.name,
           role: me.role,
           stations: me.stations,
           mustChangePassword: me.must_change_password === true,
@@ -101,7 +99,7 @@ export default function ProtectedLayout({
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
-          router.replace("/login");
+          toLogin();
           return;
         }
         // No backend reachable — check for a dev-mode mock session
@@ -109,7 +107,7 @@ export default function ProtectedLayout({
         // deciding whether that counts as "logged in."
         const mockSession = getMockSession();
         if (!mockSession) {
-          router.replace("/login");
+          toLogin();
           return;
         }
         setUser({ ...mockSession, mustChangePassword: false });
@@ -122,13 +120,11 @@ export default function ProtectedLayout({
     };
   }, [router]);
 
+  const blocked = user !== null && !roleCanOpen(user.role, pathname);
+
   useEffect(() => {
-    if (authState !== "ready" || !user) return;
-    const isRestricted = RESTRICTED_PATHS.some((p) => pathname.startsWith(p));
-    if (isRestricted && user.role === "station_operator") {
-      router.replace("/dashboard");
-    }
-  }, [authState, user, pathname, router]);
+    if (authState === "ready" && blocked) router.replace("/dashboard");
+  }, [authState, blocked, router]);
 
   if (authState === "checking" || !user) {
     return <PageLoader fullScreen />;
@@ -162,11 +158,13 @@ export default function ProtectedLayout({
                 that extra space once MobileNav is hidden. PAGE_CONTAINER is the
                 exact same max-width + padding AppHeader uses, so the header and
                 this content area always line up — see lib/layout.ts. */}
-            <main className={`${PAGE_CONTAINER} py-8 pb-24 lg:pb-8`}>{children}</main>
+            <main className={`${PAGE_CONTAINER} py-8 pb-24 lg:pb-8`}>
+              {blocked ? <PageLoader /> : children}
+            </main>
             <MobileNav />
           </NotificationsProvider>
         </StationProvider>
       </AdminSettingsProvider>
     </AuthProvider>
   );
-}
+}
