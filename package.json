@@ -13,6 +13,7 @@
     "@dnd-kit/sortable": "^8",
     "@dnd-kit/utilities": "^3",
     "apexcharts": "^4",
+    "echarts": "^5.6.0",
     "leaflet": "^1.9",
     "next": "^14",
     "papaparse": "^5",

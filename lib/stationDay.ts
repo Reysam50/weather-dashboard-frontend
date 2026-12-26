@@ -142,3 +142,9 @@ export function todayCatISODate(now: TimeInput = Date.now()): string {
   if (!p) return "";
   return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
 }
+
+/** Start of the station day named by a CAT date. ("2026-11-04", "08:00") -> 2026-11-04T06:00Z */
+export function stationDayStartForDate(dateIso: string, dayStart: string = DEFAULT_STATION_DAY_START): Date {
+  const minutes = parseDayStart(dayStart).totalMinutes - CAT_OFFSET_MINUTES;
+  return new Date(Date.parse(`${dateIso}T00:00:00Z`) + minutes * MINUTE_MS);
+}

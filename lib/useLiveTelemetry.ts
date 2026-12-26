@@ -1,167 +1,172 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { apiFetch, ApiError } from "./api";
-import { mapReading } from "./apiMappers";
-import { dashboardSocket, type ReadingMessage, type SocketConnectionState, type StatusMessage } from "./websocket";
-import { deriveLiveExtras, deriveStationView, type StationView } from "./deriveStationView";
-import type { LiveTelemetryExtras } from "./liveTelemetryData";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, apiFetch } from "./api";
+import { mapReading, type ApiStationReading } from "./apiMappers";
+import { stationDayStartForDate } from "./stationDay";
 import type { FetchStatus, StationReading } from "./types";
+import { useStationDay } from "./useStationDay";
+import { dashboardSocket, type SocketConnectionState } from "./websocket";
 
-const MINUTE_WINDOW = 60;
-const HOURLY_WINDOW_HOURS = 24;
-const DAILY_WINDOW_DAYS = 7;
+export const WEEK_DAYS = 7;
+const DAY = 86_400_000;
+const MINUTE = 60_000;
+const REFRESH_MS = 2 * MINUTE;
 
-interface RawTelemetryResponse {
-  station_id: string;
-  resolution: string;
-  readings: Parameters<typeof mapReading>[0][];
-}
-
-async function fetchResolution(stationId: string, resolution: "minute" | "hour" | "day", from: Date): Promise<StationReading[]> {
-  const params = new URLSearchParams({ resolution, from: from.toISOString(), to: new Date().toISOString() });
-  const res = await apiFetch<RawTelemetryResponse>(`/telemetry/${stationId}?${params}`);
+async function fetchRows(stationId: string, resolution: "minute" | "hour" | "day", from: number, to: number) {
+  if (to < from) return [];
+  const params = new URLSearchParams({ resolution, from: new Date(from).toISOString(), to: new Date(to).toISOString() });
+  if (resolution !== "minute") {
+    params.set("align", "station");
+    params.set("extremes", "1");
+  }
+  const res = await apiFetch<{ readings: ApiStationReading[] }>(`/telemetry/${stationId}?${params}`);
   return res.readings.map(mapReading);
 }
 
-export interface LiveTelemetryResult {
-  view: StationView | null;
-  extras: LiveTelemetryExtras | null;
-  /** Overall data-fetch status. "offline" here specifically means the API
-   * answered but this station has never reported anything at all — not a
-   * request failure (that's "error"). */
-  status: FetchStatus;
-  errorMessage: string | null;
-  /** True when the station HAS data but has stopped reporting (GET /latest said
-   * status "offline", or the live feed pushed {status: "offline"}). Distinct
-   * from `status === "offline"`, which means it has never reported at all.
-   * Clears itself the moment a new reading arrives. */
-  stationSilent: boolean;
-  /** Whether the WebSocket is currently open and subscribed — surfaced so
-   * the UI can show "reconnecting…" during a network blip rather than
-   * silently going stale with no indication (NFR-3.2). */
-  socketState: SocketConnectionState;
-  refetch: () => void;
+async function fetchLatest(stationId: string): Promise<StationReading | null> {
+  try {
+    return mapReading(await apiFetch<ApiStationReading>(`/telemetry/${stationId}/latest`));
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404 && err.code === "NO_DATA") return null;
+    throw err;
+  }
 }
 
-/**
- * The Live Dashboard's single data source. Fetches minute/hour/day
- * telemetry + the latest reading over REST, derives every card's data via
- * deriveStationView.ts, and layers the WebSocket on top for live updates —
- * new readings arrive via `dashboardSocket` and get merged in without a
- * full re-fetch, except right after a (re)connect, where a REST re-fetch
- * happens first (system-architecture.md §4 Finding #10; see websocket.ts).
- */
-export function useLiveTelemetry(stationId: string): LiveTelemetryResult {
-  const [latest, setLatest] = useState<StationReading | null>(null);
-  const [minuteReadings, setMinuteReadings] = useState<StationReading[]>([]);
-  const [hourlyReadings, setHourlyReadings] = useState<StationReading[]>([]);
-  const [dailyReadings, setDailyReadings] = useState<StationReading[]>([]);
-  const [status, setStatus] = useState<FetchStatus>("loading");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [stationSilent, setStationSilent] = useState(false);
-  const [socketState, setSocketState] = useState<SocketConnectionState>("closed");
-  const [refetchToken, setRefetchToken] = useState(0);
-
-  // Kept in a ref so the WS resync callback (registered once per
-  // stationId, not per render) always fetches for the *current*
-  // stationId even though it closes over this function.
-  const fetchAllRef = useRef<() => void>(() => {});
+/** Data is only returned while it belongs to `key`, so another station's numbers
+ * never show. A new `version` reloads silently and keeps the screen on failure. */
+function useKeyed<T>(key: string, version: string, load: () => Promise<T>) {
+  const [state, setState] = useState<{ key: string; data: T | null; error: string | null }>({ key: "", data: null, error: null });
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   useEffect(() => {
-    // The station list loads asynchronously, so the selected id is "" for the
-    // first render(s). Don't hit the API (or subscribe) with an empty id —
-    // that produced 404s on `/telemetry/?…` and a `{"subscribe": ""}` frame.
-    if (!stationId) return;
-
+    if (!key) return;
     let cancelled = false;
-
-    async function fetchAll() {
-      setStatus((s) => (s === "ready" ? s : "loading")); // don't flash a skeleton on a background resync
-      setErrorMessage(null);
-      try {
-        const now = new Date();
-        const [minute, hourly, daily, latestReading] = await Promise.all([
-          fetchResolution(stationId, "minute", new Date(now.getTime() - MINUTE_WINDOW * 60 * 1000)),
-          fetchResolution(stationId, "hour", new Date(now.getTime() - HOURLY_WINDOW_HOURS * 60 * 60 * 1000)),
-          fetchResolution(stationId, "day", new Date(now.getTime() - DAILY_WINDOW_DAYS * 24 * 60 * 60 * 1000)),
-          apiFetch<Parameters<typeof mapReading>[0] & { status?: string }>(`/telemetry/${stationId}/latest`),
-        ]);
+    loadRef.current().then(
+      (data) => !cancelled && setState({ key, data, error: null }),
+      (err) => {
         if (cancelled) return;
-        setMinuteReadings(minute);
-        setHourlyReadings(hourly);
-        setDailyReadings(daily);
-        setLatest(mapReading(latestReading));
-        setStationSilent(latestReading.status === "offline");
-        setStatus("ready");
-      } catch (err) {
-        if (cancelled) return;
-        if (err instanceof ApiError && err.status === 404) {
-          // Reachable API, but this station has never reported — a real,
-          // distinct state from a broken request.
-          setLatest(null);
-          setStationSilent(false);
-          setMinuteReadings([]);
-          setHourlyReadings([]);
-          setDailyReadings([]);
-          setStatus("offline");
-          return;
-        }
-        setErrorMessage(err instanceof ApiError ? err.message : "Could not reach the telemetry API.");
-        setStatus("error");
-      }
-    }
-
-    fetchAllRef.current = fetchAll;
-    fetchAll();
-
-    const unsubscribeResync = dashboardSocket.onResync(() => fetchAllRef.current());
-    const unsubscribeState = dashboardSocket.onConnectionStateChange(setSocketState);
-    const unsubscribeMessages = dashboardSocket.subscribe(stationId, (msg) => {
-      if (msg.station_id !== stationId) return;
-      if ("reading" in msg) {
-        const reading = mapReading((msg as ReadingMessage).reading as unknown as Parameters<typeof mapReading>[0]);
-        setLatest(reading);
-        setMinuteReadings((prev) => [...prev.slice(-(MINUTE_WINDOW - 1)), reading]);
-        // A live reading means the station is reporting: this also lifts a
-        // "never reported" screen on its very first reading, and clears the
-        // silent banner after an outage (previously it stayed "offline"
-        // forever once the offline push had arrived).
-        setStatus("ready");
-        setStationSilent(false);
-      } else if ("status" in msg) {
-        // The feed says the station went quiet / came back. Keep showing the
-        // last data (with a banner) rather than replacing the whole screen.
-        setStationSilent((msg as StatusMessage).status === "offline");
-      }
-    });
-    dashboardSocket.connect();
-
+        const error = err instanceof ApiError ? err.message : "Could not reach the server. Check your network and try again.";
+        setState((s) => (s.key === key && s.data !== null ? s : { key, data: null, error }));
+      },
+    );
     return () => {
       cancelled = true;
-      unsubscribeResync();
-      unsubscribeState();
-      unsubscribeMessages();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stationId, refetchToken]);
+  }, [key, version]);
 
-  const view =
-    status === "ready" || status === "offline"
-      ? deriveStationView({ latest, minuteReadings, hourlyReadings, dailyReadings })
-      : null;
-  const extras =
-    status === "ready" || status === "offline"
-      ? deriveLiveExtras({ stationId, latest, minuteReadings, hourlyReadings, dailyReadings, totalReadingsCount: null })
-      : null;
+  const current = key !== "" && state.key === key;
+  return { data: current ? state.data : null, error: current ? state.error : null };
+}
+
+function merge(a: StationReading[], b: StationReading[]) {
+  const byTime = new Map(a.concat(b).map((r) => [Date.parse(r.timestamp), r]));
+  return Array.from(byTime.entries()).sort((x, y) => x[0] - y[0]).map(([, r]) => r);
+}
+
+export function useLiveTelemetry(stationId: string, { dayOffset, monthStartMs }: { dayOffset: number; monthStartMs: number }) {
+  const today = useStationDay(0);
+  const todayStart = today.start.getTime();
+  const dayStartMs = todayStart + dayOffset * DAY;
+  const [reload, setReload] = useState(0);
+  const [tick, setTick] = useState(0);
+  const [socketState, setSocketState] = useState<SocketConnectionState>("closed");
+  const [live, setLive] = useState<{ id: string; rows: StationReading[] }>({ id: "", rows: [] });
+
+  useEffect(() => {
+    const timer = setInterval(() => setTick((n) => n + 1), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!stationId) return;
+    const offResync = dashboardSocket.onResync(() => setReload((n) => n + 1));
+    const offState = dashboardSocket.onConnectionStateChange(setSocketState);
+    const offMessages = dashboardSocket.subscribe(stationId, (msg) => {
+      if (msg.station_id !== stationId || !("reading" in msg)) return;
+      const reading = mapReading(msg.reading as unknown as ApiStationReading);
+      setLive((prev) => {
+        const rows = prev.id === stationId ? prev.rows : [];
+        // Keep a little over one day of pushed readings.
+        const recent = rows.filter((r) => Date.parse(r.timestamp) > Date.now() - DAY - 2 * 60 * MINUTE);
+        return { id: stationId, rows: merge(recent, [reading]) };
+      });
+    });
+    dashboardSocket.connect();
+    return () => {
+      offResync();
+      offState();
+      offMessages();
+    };
+  }, [stationId]);
+
+  const base = useKeyed(stationId, `${todayStart}|${reload}`, async () => {
+    const now = Date.now();
+    const [latest, minute] = await Promise.all([
+      fetchLatest(stationId),
+      fetchRows(stationId, "minute", Math.min(todayStart, now - 120 * MINUTE), now),
+    ]);
+    return { latest, minute, dayStartMs: todayStart };
+  });
+
+  const week = useKeyed(stationId, `${todayStart}|${reload}|${tick}`, () =>
+    fetchRows(stationId, "day", todayStart - (WEEK_DAYS - 1) * DAY, Date.now()),
+  );
+
+  // Past periods don't change, so only periods that include now follow `tick`.
+  const dayVersion = dayOffset === 0 ? `${reload}|${tick}` : `${reload}`;
+  const day = useKeyed(stationId && `${stationId}|${dayStartMs}`, dayVersion, async () => {
+    const end = Math.min(dayStartMs + DAY - MINUTE, Date.now());
+    const [hourly, minute] = await Promise.all([
+      fetchRows(stationId, "hour", dayStartMs, end),
+      dayOffset === 0 ? Promise.resolve(null) : fetchRows(stationId, "minute", dayStartMs, end),
+    ]);
+    return { hourly, minute };
+  });
+
+  const cat = new Date(monthStartMs + 120 * MINUTE);
+  const next = new Date(Date.UTC(cat.getUTCFullYear(), cat.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+  const monthEndMs = stationDayStartForDate(next, today.dayStart).getTime();
+  const monthVersion = monthEndMs > todayStart ? `${reload}|${tick}` : `${reload}`;
+  const month = useKeyed(stationId && `${stationId}|${monthStartMs}`, monthVersion, () =>
+    fetchRows(stationId, "day", monthStartMs, Math.min(monthEndMs - MINUTE, Date.now())),
+  );
+
+  const merged = useMemo(() => {
+    if (!base.data) return null;
+    const pushed = live.id === stationId ? live.rows : [];
+    const since = Math.min(base.data.dayStartMs, Date.now() - 120 * MINUTE);
+    const minute = merge(base.data.minute, pushed.filter((r) => Date.parse(r.timestamp) >= since));
+    const newest = merge(base.data.latest ? [base.data.latest] : [], pushed);
+    return { minute, latest: newest[newest.length - 1] ?? null, dayStartMs: base.data.dayStartMs };
+  }, [base.data, live, stationId]);
+
+  const data = merged && {
+    stationId,
+    latest: merged.latest,
+    today: { dayStartMs: merged.dayStartMs, minute: merged.minute },
+    week: week.data ?? [],
+    view: {
+      day: {
+        startMs: dayStartMs,
+        minute: dayOffset === 0 ? merged.minute : (day.data?.minute ?? []),
+        hourly: day.data?.hourly ?? [],
+      },
+      month: { startMs: monthStartMs, endMs: monthEndMs, daily: month.data ?? [] },
+    },
+  };
+
+  const status: FetchStatus = data ? (data.latest ? "ready" : "offline") : base.error ? "error" : "loading";
 
   return {
-    view,
-    extras,
+    data,
     status,
-    errorMessage,
-    stationSilent,
+    errorMessage: base.error ?? week.error ?? day.error ?? month.error,
     socketState,
-    refetch: () => setRefetchToken((n) => n + 1),
+    refetch: () => setReload((n) => n + 1),
+    viewLoading: (!day.data && !day.error) || (!month.data && !month.error),
   };
 }
+
+export type LiveData = NonNullable<ReturnType<typeof useLiveTelemetry>["data"]>;
