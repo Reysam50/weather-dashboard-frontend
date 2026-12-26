@@ -1,47 +1,78 @@
 "use client";
 
-import { useState } from "react";
-import { apiFetch } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { apiFetch, ApiError } from "@/lib/api";
+import { NETWORK_ERROR_MESSAGE } from "@/lib/authHelpers";
+
+const RESEND_SECONDS = 60;
+
+function sendErrorMessage(err: unknown): string {
+  if (!(err instanceof ApiError)) return NETWORK_ERROR_MESSAGE;
+  if (err.status === 429) return "Too many requests. Wait a minute and try again.";
+  if (err.status >= 500) {
+    return "The server couldn't send the email right now. Please try again later or contact your administrator.";
+  }
+  return "The request couldn't be sent. Please try again later or contact your administrator.";
+}
 
 /**
- * The redesign's login screen has a "Report lost token / Recovery" link
- * implying a logged-out password-recovery flow — but api-specification.md
- * only documents an authenticated POST /auth/change-password (see
- * ChangePasswordModal.tsx), nothing for someone who can't log in at all.
- *
- * TODO (backend developer): this calls POST /auth/forgot-password, which
- * doesn't exist in api-specification.md yet — add it (accept an email,
- * always return 200 regardless of whether the email exists, to avoid
- * leaking which emails are registered; email a time-limited reset token)
- * plus a matching POST /auth/reset-password (token + new password) for
- * the link in that email to land on. Until then this request 404s, which
- * is caught below and treated the same as success — that's not a bug:
- * a real forgot-password endpoint should always respond the same way
- * whether or not the email matches an account, so showing the identical
- * confirmation either way is the correct behavior to keep once the
- * endpoint exists, not just a stand-in for it.
+ * Logged-out password recovery: POST /auth/forgot-password. A successful
+ * request always shows the same wording, so it never reveals whether an email
+ * is registered. Failed requests show the real error.
  */
 export default function ForgotPasswordModal({ onClose }: { onClose: () => void }) {
   const [email, setEmail] = useState("");
-  const [submitted, setSubmitted] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [cooldown, setCooldown] = useState(0);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!email.trim()) return;
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = window.setTimeout(() => setCooldown((s) => s - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown]);
+
+  async function send(address: string) {
+    setError(null);
     setIsSubmitting(true);
     try {
       await apiFetch("/auth/forgot-password", {
         method: "POST",
-        body: JSON.stringify({ email: email.trim() }),
+        body: JSON.stringify({ email: address }),
       });
-    } catch {
-      // See the endpoint note above — intentionally silent either way.
+      setSentTo(address);
+      setCooldown(RESEND_SECONDS);
+    } catch (err) {
+      setError(sendErrorMessage(err));
     } finally {
       setIsSubmitting(false);
-      setSubmitted(true);
     }
   }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const address = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    void send(address);
+  }
+
+  const errorBox = error && (
+    <div role="alert" className="p-3 rounded-xl bg-error/10 border border-error/25 text-error text-sm">
+      {error}
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4">
@@ -64,19 +95,28 @@ export default function ForgotPasswordModal({ onClose }: { onClose: () => void }
           </button>
         </div>
 
-        {submitted ? (
+        {sentTo ? (
           <div className="p-5 space-y-4">
-            <div className="p-3 rounded-xl bg-primary-container/10 border border-primary-container/25 text-primary-container text-sm flex items-start gap-2">
+            <div role="status" className="p-3 rounded-xl bg-primary-container/10 border border-primary-container/25 text-primary-container text-sm flex items-start gap-2">
               <span className="material-symbols-outlined text-[18px] mt-0.5">mail</span>
               <span>
-                If an account exists for {email}, you&apos;ll receive an email with instructions to reset
+                If an account exists for {sentTo}, you&apos;ll receive an email with instructions to reset
                 your password shortly.
               </span>
             </div>
             <p className="text-[11px] font-mono text-on-surface-variant">
               Didn&apos;t get anything after a few minutes? Check your spam folder, or contact your
-              Technical Team administrator for help.
+              administrator.
             </p>
+            {errorBox}
+            <button
+              type="button"
+              onClick={() => void send(sentTo)}
+              disabled={isSubmitting || cooldown > 0}
+              className="w-full py-2.5 rounded-lg border border-border-line text-sm text-white hover:border-cyan-400 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isSubmitting ? "Sending…" : cooldown > 0 ? `Send again in ${cooldown} s` : "Send again"}
+            </button>
             <button
               type="button"
               onClick={onClose}
@@ -86,20 +126,23 @@ export default function ForgotPasswordModal({ onClose }: { onClose: () => void }
             </button>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="p-5 space-y-4">
             <p className="text-xs text-on-surface-variant">
-              Enter your institutional operator ID. If it matches a registered account, we&apos;ll send
-              password reset instructions there.
+              Enter your email address. If it matches an account, we&apos;ll send password reset
+              instructions there.
             </p>
+            {errorBox}
             <label className="block">
               <span className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">
-                Institutional Identity / Operator ID
+                Email Address
               </span>
               <input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@yournaxii.com"
+                placeholder="name@example.com"
+                autoComplete="username"
+                autoFocus
                 required
                 className="w-full bg-[#080c14] border border-border-line rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"
               />
@@ -116,4 +159,4 @@ export default function ForgotPasswordModal({ onClose }: { onClose: () => void }
       </div>
     </div>
   );
-}
+}

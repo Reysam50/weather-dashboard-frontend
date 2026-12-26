@@ -39,7 +39,8 @@ let redirectingToLogin = false;
  * Session expired/revoked mid-use: a protected call came back 401 after the
  * layout's initial /auth/me check had already passed. Clears any dev mock
  * session (a real 401 proves a real backend exists, so the mock must not
- * quietly log the user back in) and hard-navigates to /login. Guarded so a
+ * quietly log the user back in) and hard-navigates to /login, remembering the
+ * current page so sign-in can return to it. Guarded so a
  * page firing several requests at once only redirects once.
  */
 function handleSessionExpired() {
@@ -47,7 +48,8 @@ function handleSessionExpired() {
   if (PUBLIC_PAGES.some((p) => window.location.pathname.startsWith(p))) return;
   redirectingToLogin = true;
   clearMockSession();
-  window.location.assign("/login");
+  const next = encodeURIComponent(window.location.pathname + window.location.search);
+  window.location.assign(`/login?reason=expired&next=${next}`);
 }
 
 export class ApiError extends Error {
@@ -121,4 +123,4 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
  */
 export function apiUrl(path: string): string {
   return `${BASE_URL}${path}`;
-}
+}

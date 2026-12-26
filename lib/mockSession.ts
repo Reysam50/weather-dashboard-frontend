@@ -22,6 +22,9 @@ export interface MockSession {
  * can delete the env vars whenever you want to turn it off explicitly.
  */
 function getDevAccount(): { email: string; password: string } | null {
+  // Never in production: the guard comes before the env vars are read, so the
+  // build can drop them from the browser bundle.
+  if (process.env.NODE_ENV === "production") return null;
   const email = process.env.NEXT_PUBLIC_DEV_LOGIN_EMAIL;
   const password = process.env.NEXT_PUBLIC_DEV_LOGIN_PASSWORD;
   if (!email || !password) return null;
@@ -29,6 +32,7 @@ function getDevAccount(): { email: string; password: string } | null {
 }
 
 export function tryMockLogin(email: string, password: string): MockSession | null {
+  if (process.env.NODE_ENV === "production") return null;
   const account = getDevAccount();
   if (!account) return null;
   if (account.email.toLowerCase() !== email.trim().toLowerCase() || account.password !== password) {
@@ -47,6 +51,7 @@ export function tryMockLogin(email: string, password: string): MockSession | nul
 }
 
 export function getMockSession(): MockSession | null {
+  if (process.env.NODE_ENV === "production") return null;
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(SESSION_KEY);
@@ -59,4 +64,4 @@ export function getMockSession(): MockSession | null {
 export function clearMockSession() {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(SESSION_KEY);
-}
+}

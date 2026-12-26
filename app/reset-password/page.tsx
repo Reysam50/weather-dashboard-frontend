@@ -4,6 +4,8 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api";
+import { NETWORK_ERROR_MESSAGE, PASSWORD_HINT } from "@/lib/authHelpers";
+import PasswordField from "@/components/auth/PasswordField";
 
 /**
  * Landing page for the link in the password-reset email
@@ -51,6 +53,10 @@ function ResetPasswordForm() {
         // The link is fine; the chosen password was refused by the policy
         // (too common, all numeric, too similar to the email, …) — say why.
         setError(err.message);
+      } else if (!(err instanceof ApiError)) {
+        setError(NETWORK_ERROR_MESSAGE);
+      } else if (err.status === 429) {
+        setError("Too many requests. Wait a minute and try again.");
       } else if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
         setError(
           "This reset link is invalid or has expired. Request a new one from the login screen."
@@ -104,12 +110,14 @@ function ResetPasswordForm() {
       ) : (
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           {error && (
-            <div className="p-3 rounded-xl bg-error/10 border border-error/25 text-error text-sm">{error}</div>
+            <div role="alert" className="p-3 rounded-xl bg-error/10 border border-error/25 text-error text-sm">{error}</div>
           )}
-          <label className="block">
-            <span className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">New Password</span>
-            <input
-              type="password"
+          <div>
+            <label htmlFor="new-password" className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">
+              New Password
+            </label>
+            <PasswordField
+              id="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               autoComplete="new-password"
@@ -118,14 +126,20 @@ function ResetPasswordForm() {
               minLength={8}
               className="w-full bg-[#080c14] border border-border-line rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"
             />
-            <span className="text-[10px] text-on-surface-variant mt-1 block">Minimum 8 characters.</span>
-          </label>
-          <label className="block">
-            <span className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">
+              <span
+                className={`text-[10px] mt-1 block ${
+                  newPassword.length > 0 && newPassword.length < 8 ? "text-error" : "text-on-surface-variant"
+                }`}
+              >
+                {PASSWORD_HINT}
+              </span>
+          </div>
+          <div>
+            <label htmlFor="confirm-new-password" className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">
               Confirm New Password
-            </span>
-            <input
-              type="password"
+            </label>
+            <PasswordField
+              id="confirm-new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               autoComplete="new-password"
@@ -133,7 +147,10 @@ function ResetPasswordForm() {
               className="w-full bg-[#080c14] border border-border-line rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"
             />
             {mismatch && <span className="text-[10px] text-error mt-1 block">Passwords don&apos;t match.</span>}
-          </label>
+              {confirmPassword.length > 0 && !mismatch && (
+                <span className="text-[10px] text-emerald-400 mt-1 block">Passwords match.</span>
+              )}
+          </div>
           <button
             type="submit"
             disabled={!canSubmit || isSubmitting}
@@ -152,7 +169,15 @@ function ResetPasswordForm() {
 export default function ResetPasswordPage() {
   return (
     <div className="min-h-screen flex items-center justify-center px-4 py-6">
-      <Suspense fallback={<div className="text-gray-500 text-sm">Loading…</div>}>
+      <Suspense
+        fallback={
+          <div
+            role="status"
+            aria-label="Loading"
+            className="w-8 h-8 rounded-full border-2 border-primary-container border-t-transparent animate-spin"
+          />
+        }
+      >
         <ResetPasswordForm />
       </Suspense>
     </div>
