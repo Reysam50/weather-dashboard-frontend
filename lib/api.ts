@@ -124,3 +124,27 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 export function apiUrl(path: string): string {
   return `${BASE_URL}${path}`;
 }
+
+/**
+ * Fetches a file (export or saved report). Errors come back as ApiError with the
+ * server's message, so the screen can show it instead of opening raw JSON.
+ * Save the result with downloadBlob() from lib/csv.ts.
+ */
+export async function apiDownload(path: string, fallbackName: string): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch(apiUrl(path), { credentials: "include" });
+  if (!res.ok) {
+    if (res.status === 401) handleSessionExpired();
+    let message = `Download failed (${res.status}).`;
+    let code: string | undefined;
+    try {
+      const parsed = (await res.json()) as { error?: { code?: string; message?: string } };
+      message = parsed.error?.message ?? message;
+      code = parsed.error?.code;
+    } catch {
+      // Not JSON (e.g. a proxy error page): keep the generic message.
+    }
+    throw new ApiError(res.status, message, code);
+  }
+  const match = /filename="?([^";]+)"?/i.exec(res.headers.get("Content-Disposition") ?? "");
+  return { blob: await res.blob(), filename: match?.[1] ?? fallbackName };
+}

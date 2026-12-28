@@ -97,6 +97,10 @@ export interface ReportSchedule {
   frequency: ReportFrequency;
   format: ReportFormat;
   createdBy: string;
+  /** The creator's name, or their email if they have none. */
+  createdByName: string;
+  /** ISO, UTC: the next station-day boundary for this frequency. */
+  nextRunAt: string;
 }
 
 export interface GeneratedReport {
@@ -108,6 +112,8 @@ export interface GeneratedReport {
   generatedAt: string;
   format: ReportFormat;
   fileName: string;
+  /** Real size of the stored file; null if it is missing. */
+  sizeBytes: number | null;
 }
 
 /**

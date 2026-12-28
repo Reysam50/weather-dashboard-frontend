@@ -156,6 +156,8 @@ interface ApiReportSchedule {
   frequency: ReportSchedule["frequency"];
   format: ReportSchedule["format"];
   created_by: string;
+  created_by_name: string;
+  next_run_at: string;
 }
 
 /** Schedules are Daily/Weekly/Monthly only (11-screen-sync/reports.md §2):
@@ -167,6 +169,8 @@ export function mapReportSchedule(s: ApiReportSchedule): ReportSchedule {
     frequency: s.frequency,
     format: s.format,
     createdBy: s.created_by,
+    createdByName: s.created_by_name,
+    nextRunAt: s.next_run_at,
   };
 }
 
@@ -176,6 +180,7 @@ interface ApiGeneratedReport {
   station_id: string | null;
   format: GeneratedReport["format"];
   generated_at: string;
+  size_bytes: number | null;
 }
 
 export function mapGeneratedReport(r: ApiGeneratedReport): GeneratedReport {
@@ -188,5 +193,6 @@ export function mapGeneratedReport(r: ApiGeneratedReport): GeneratedReport {
     // The API doesn't return a file name separately — the download
     // endpoint is keyed by id, so this is a display-only convenience.
     fileName: `${r.id}.${r.format}`,
+    sizeBytes: r.size_bytes ?? null,
   };
 }

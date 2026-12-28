@@ -1,132 +1,102 @@
 "use client";
 
-import { useState } from "react";
-import type { Station } from "@/lib/types";
-import { parseUploadFile, type ParsedUpload } from "@/lib/manualUpload";
+import { useRef, useState } from "react";
 import { apiFetch, ApiError } from "@/lib/api";
+import {
+  MAX_UPLOAD_BYTES,
+  parseUploadFile,
+  summarizeUpload,
+  type ParsedUpload,
+  type UploadSummary,
+} from "@/lib/manualUpload";
+import { formatCatDateTime } from "@/lib/stationDay";
+import type { Station } from "@/lib/types";
 import StationScopeSelect from "./StationScopeSelect";
 
 interface ManualRecoveryUploadCardProps {
   stations: Station[];
+  defaultStationId: string;
 }
 
-interface UploadResult {
-  rowsReceived: number;
-  rowsInserted: number;
-  rowsDuplicate: number;
-}
-
-interface BackfillAuditRow {
-  id: string;
-  timestamp: string;
+interface SessionUpload extends UploadSummary {
+  id: number;
+  time: number;
   stationName: string;
-  sourceFile: string;
-  ingestedRows: number;
-  dedupedCollisions: number;
+  fileName: string;
 }
+
+const COLUMNS = ["Time (CAT)", "Station", "File", "Rows read", "New", "Already stored", "Not stored", "Result"];
 
 /**
- * Manual data-recovery upload — FR-11.3: when a station has been offline
- * too long for automatic backfill (FR-11.2) to cover the gap, someone
- * physically retrieves its w_log.txt from the SD card and uploads it here
- * instead. Matches `POST /telemetry/{station_id}/upload`
- * (api-specification.md §5).
- *
- * Restricted to Technical Team: this is a hardware-recovery operation
- * requiring physical access to the station — same category as station
- * provisioning (FR-12.3), which is also Technical-Team-only. The API
- * spec's Telemetry section doesn't list an explicit Permission column the
- * way the Stations section does, so this is an inferred restriction, not
- * a confirmed one — worth double-checking once the backend team documents
- * it, per the page's TODO.
- *
- * The CSV is validated client-side first, then the original file is sent to
- * POST /telemetry/{station_id}/upload as multipart/form-data. The audit log
- * below is session-local (no backend audit store yet) — it only lists uploads
- * made during this visit.
+ * SD-card recovery (POST /telemetry/{station_id}/upload). The file is checked
+ * in the browser first, then sent unchanged. The server enforces who may upload
+ * to which station. The table is only kept while this page is open.
  */
-export default function ManualRecoveryUploadCard({ stations }: ManualRecoveryUploadCardProps) {
-  const [stationId, setStationId] = useState(stations[0]?.id ?? "");
-  const [fileName, setFileName] = useState<string | null>(null);
+export default function ManualRecoveryUploadCard({ stations, defaultStationId }: ManualRecoveryUploadCardProps) {
+  const [picked, setPicked] = useState(defaultStationId);
   const [file, setFile] = useState<File | null>(null);
   const [parsed, setParsed] = useState<ParsedUpload | null>(null);
-  const [result, setResult] = useState<UploadResult | null>(null);
+  const [result, setResult] = useState<UploadSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
-  // Session-local: there's no audit-log endpoint in the API yet, so this only
-  // lists uploads made during this visit — it starts empty, not pre-filled.
-  const [auditLog, setAuditLog] = useState<BackfillAuditRow[]>([]);
+  const [uploads, setUploads] = useState<SessionUpload[]>([]);
+  // So a slow read of an earlier file can't replace a later choice.
+  const latestPick = useRef(0);
 
-  function resetPreview() {
+  const stationId = stations.some((s) => s.id === picked) ? picked : defaultStationId;
+
+  async function loadFile(next: File) {
+    if (isUploading) return;
+    const pick = ++latestPick.current;
+    setFile(null);
+    setParsed(null);
     setResult(null);
     setError(null);
-    setParsed(null);
-  }
-
-  async function loadFile(picked: File) {
-    resetPreview();
-    setFile(picked);
-    setFileName(picked.name);
-    const text = await picked.text();
-    setParsed(parseUploadFile(text));
-  }
-
-  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) {
-      setFileName(null);
+    if (!/\.(csv|txt)$/i.test(next.name)) {
+      setError("Choose a .csv or .txt file.");
       return;
     }
-    await loadFile(file);
-  }
-
-  function handleDrop(e: React.DragEvent<HTMLDivElement>) {
-    e.preventDefault();
-    setIsDragOver(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) loadFile(file);
+    if (next.size > MAX_UPLOAD_BYTES) {
+      setError("This file is larger than 25 MB.");
+      return;
+    }
+    try {
+      const checked = parseUploadFile(await next.text());
+      if (pick !== latestPick.current) return;
+      setFile(next);
+      setParsed(checked);
+    } catch {
+      if (pick === latestPick.current) setError("Couldn't read this file.");
+    }
   }
 
   async function handleUpload() {
-    if (!parsed || !stationId || !file) return;
-    if (parsed.missingRequiredColumns.length > 0) {
-      setError(`File is missing required column(s): ${parsed.missingRequiredColumns.join(", ")}`);
-      return;
-    }
-
+    if (!file || !parsed || parsed.problems.length > 0 || !stationId) return;
     setIsUploading(true);
     setError(null);
-
+    setResult(null);
     try {
       const formData = new FormData();
-      formData.append("file", file as File);
+      formData.append("file", file);
       const response = await apiFetch<{ rows_received: number; rows_inserted: number; rows_duplicate: number }>(
         `/telemetry/${stationId}/upload`,
         { method: "POST", body: formData }
       );
-      setResult({
-        rowsReceived: response.rows_received,
-        rowsInserted: response.rows_inserted,
-        rowsDuplicate: response.rows_duplicate,
-      });
-      setAuditLog((prev) => [
+      const summary = summarizeUpload(response.rows_received, response.rows_inserted, response.rows_duplicate);
+      setResult(summary);
+      setUploads((prev) => [
         {
-          id: crypto.randomUUID(),
-          timestamp: new Date().toISOString(),
+          ...summary,
+          id: prev.length + 1,
+          time: Date.now(),
           stationName: stations.find((s) => s.id === stationId)?.name ?? stationId,
-          sourceFile: fileName ?? "unknown file",
-          ingestedRows: response.rows_inserted,
-          dedupedCollisions: response.rows_duplicate,
+          fileName: file.name,
         },
         ...prev,
       ]);
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Couldn't reach the server to upload this file. Please try again."
-      );
+      setError(err instanceof ApiError ? err.message : "Couldn't reach the server to upload this file. Please try again.");
     } finally {
       setIsUploading(false);
     }
@@ -140,19 +110,23 @@ export default function ManualRecoveryUploadCard({ stations }: ManualRecoveryUpl
             <span className="material-symbols-outlined text-[20px]">sd_card</span>
           </div>
           <div>
-            <h2 className="text-sm font-bold text-white">Offline Resilience &amp; Hardware SD Backfill Center</h2>
-            <p className="text-xs text-on-surface-variant">
-              Manual ingest pipeline for station SD flash card dumps (w_log.txt) following network blackouts.
-            </p>
+            <h2 className="text-sm font-bold text-white">Offline Data Recovery (SD Card)</h2>
+            <p className="text-xs text-on-surface-variant">Add readings from a station’s SD card after a network outage.</p>
           </div>
         </div>
         <div className="font-mono text-xs">
-          <label className="block text-on-surface-variant mb-1 text-[11px] uppercase">Target AWS Node</label>
+          <p className="text-on-surface-variant mb-1 text-[11px] uppercase">Station</p>
           <StationScopeSelect
             stations={stations}
             value={stationId}
-            onChange={(v) => v && setStationId(v)}
+            onChange={(v) => {
+              if (!v) return;
+              setPicked(v);
+              setResult(null);
+              setError(null);
+            }}
             allowAllStations={false}
+            disabled={isUploading}
           />
         </div>
       </div>
@@ -163,91 +137,108 @@ export default function ManualRecoveryUploadCard({ stations }: ManualRecoveryUpl
           setIsDragOver(true);
         }}
         onDragLeave={() => setIsDragOver(false)}
-        onDrop={handleDrop}
-        className={`relative border-2 border-dashed rounded-xl p-8 flex flex-col items-center justify-center gap-3 text-center transition-colors ${
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragOver(false);
+          const dropped = e.dataTransfer.files?.[0];
+          if (dropped) loadFile(dropped);
+        }}
+        className={`border-2 border-dashed rounded-xl p-8 flex flex-col items-center gap-3 text-center transition-colors ${
           isDragOver ? "border-cyan-400 bg-cyan-500/5" : "border-border-line bg-[#080c14]"
         }`}
       >
-        <div className="w-12 h-12 rounded-full bg-card-bg-subtle flex items-center justify-center text-primary-container">
-          <span className="material-symbols-outlined text-[24px]">upload_file</span>
-        </div>
+        <span className="material-symbols-outlined text-[28px] text-primary-container">upload_file</span>
         <div>
-          <p className="text-sm font-bold text-white">Drop micro-SD card dump file (w_log.txt) here</p>
+          <p className="text-sm font-bold text-white">Drop a .csv or .txt file here (up to 25 MB)</p>
           <p className="text-xs text-on-surface-variant mt-0.5">
-            Accepts comma-separated raw telemetry payloads with ISO-8601 or UNIX epoch timestamps.
+            It needs a “timestamp” column and at least one measurement column.
           </p>
         </div>
-        <div className="flex items-center gap-2 font-mono text-xs">
-          <label className="px-3 py-2 rounded-lg bg-card-bg-subtle hover:bg-slate-700 text-slate-200 cursor-pointer transition-colors border border-border-line">
-            Browse Local File System
-            <input type="file" accept=".csv,.txt" onChange={handleFileChange} className="hidden" />
-          </label>
-        </div>
+        <label className="px-3 py-2 rounded-lg bg-card-bg-subtle hover:bg-slate-700 text-slate-200 font-mono text-xs cursor-pointer border border-border-line focus-within:border-cyan-400">
+          Browse files
+          <input
+            type="file"
+            accept=".csv,.txt"
+            disabled={isUploading}
+            onChange={(e) => {
+              const chosen = e.target.files?.[0];
+              e.target.value = ""; // so the same file can be chosen again
+              if (chosen) loadFile(chosen);
+            }}
+            className="sr-only"
+          />
+        </label>
       </div>
 
-      {parsed && (
-        <div className="text-xs font-mono bg-[#080c14] border border-border-line rounded-lg p-3">
-          <p className="text-slate-300 mb-1">
-            <span className="font-semibold text-white">{fileName}</span> — {parsed.rows.length} row
-            {parsed.rows.length === 1 ? "" : "s"} detected
+      {file && parsed && (
+        <div className="text-xs font-mono bg-[#080c14] border border-border-line rounded-lg p-3 space-y-1">
+          <p className="text-slate-300">
+            <span className="font-semibold text-white">{file.name}</span> — {parsed.rowCount} row{parsed.rowCount === 1 ? "" : "s"}
           </p>
-          {parsed.missingRequiredColumns.length > 0 ? (
-            <p className="text-error">Missing required column(s): {parsed.missingRequiredColumns.join(", ")}</p>
-          ) : (
-            <p className="text-success">All required columns present.</p>
-          )}
+          <p className="text-on-surface-variant break-words">Columns: {parsed.headers.join(", ") || "—"}</p>
+          <p className="text-on-surface-variant">Period: {parsed.period ?? "—"}</p>
+          {parsed.problems.map((problem) => (
+            <p key={problem} className="text-error">{problem}</p>
+          ))}
         </div>
       )}
 
       {error && (
-        <div className="text-xs font-mono text-error bg-error/10 border border-error/20 rounded-lg p-3">{error}</div>
+        <div role="alert" className="text-xs font-mono text-error bg-error/10 border border-error/20 rounded-lg p-3">{error}</div>
       )}
 
       {result && (
-        <div className="text-xs font-mono bg-success/10 border border-success/20 rounded-lg p-3 text-success">
-          Upload complete — {result.rowsReceived} row{result.rowsReceived === 1 ? "" : "s"} received,{" "}
-          {result.rowsInserted} inserted, {result.rowsDuplicate} duplicate{result.rowsDuplicate === 1 ? "" : "s"} ignored.
+        <div
+          role="status"
+          className={`text-xs font-mono rounded-lg p-3 border ${
+            result.notStored === 0 ? "bg-success/10 border-success/20 text-success" : "bg-amber-400/10 border-amber-400/30 text-amber-300"
+          }`}
+        >
+          {result.message}
         </div>
       )}
 
       <button
         type="button"
         onClick={handleUpload}
-        disabled={!parsed || isUploading || parsed.missingRequiredColumns.length > 0}
+        disabled={!file || !parsed || parsed.problems.length > 0 || isUploading || !stationId}
         className="px-4 py-2.5 rounded-lg bg-primary-container hover:bg-primary text-slate-950 font-bold text-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
       >
-        {isUploading ? "Uploading…" : "Upload & Backfill"}
+        {isUploading ? "Uploading…" : "Upload"}
       </button>
 
       <div>
-        <p className="font-mono text-[11px] text-on-surface-variant uppercase mb-2">Hardware Backfill Audit Log</p>
+        <p className="font-mono text-[11px] text-on-surface-variant uppercase mb-2">
+          Uploads this session (cleared when you leave this page)
+        </p>
         <div className="overflow-x-auto rounded-lg border border-border-line">
           <table className="w-full text-left font-mono text-xs">
             <thead className="bg-[#080c14] text-on-surface-variant uppercase text-[10px]">
               <tr>
-                <th className="px-3 py-2.5">Execution Timestamp</th>
-                <th className="px-3 py-2.5">Station Target</th>
-                <th className="px-3 py-2.5">Source Dump</th>
-                <th className="px-3 py-2.5 text-right">Ingested Rows</th>
-                <th className="px-3 py-2.5 text-right">Deduped Collisions</th>
-                <th className="px-3 py-2.5 text-right">Result</th>
+                {COLUMNS.map((c) => (
+                  <th key={c} className="px-3 py-2.5">{c}</th>
+                ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-border-line text-slate-300">
-              {auditLog.map((row) => (
-                <tr key={row.id}>
-                  <td className="px-3 py-2.5 text-on-surface-variant">{new Date(row.timestamp).toLocaleString()}</td>
-                  <td className="px-3 py-2.5 text-white font-semibold">{row.stationName}</td>
-                  <td className="px-3 py-2.5">{row.sourceFile}</td>
-                  <td className="px-3 py-2.5 text-right text-primary-container">{row.ingestedRows.toLocaleString()}</td>
-                  <td className={`px-3 py-2.5 text-right ${row.dedupedCollisions > 0 ? "text-secondary" : "text-on-surface-variant"}`}>
-                    {row.dedupedCollisions > 0 ? `${row.dedupedCollisions} skipped` : "0 skipped"}
-                  </td>
-                  <td className="px-3 py-2.5 text-right">
-                    <span className="px-2 py-0.5 rounded bg-success/10 text-success font-bold text-[10px]">0 Loss Confirmed</span>
-                  </td>
+              {uploads.length === 0 ? (
+                <tr>
+                  <td colSpan={COLUMNS.length} className="px-3 py-4 text-center text-on-surface-variant">No uploads yet.</td>
                 </tr>
-              ))}
+              ) : (
+                uploads.map((u) => (
+                  <tr key={u.id}>
+                    <td className="px-3 py-2.5 whitespace-nowrap">{formatCatDateTime(u.time)}</td>
+                    <td className="px-3 py-2.5 text-white font-semibold">{u.stationName}</td>
+                    <td className="px-3 py-2.5">{u.fileName}</td>
+                    <td className="px-3 py-2.5">{u.received}</td>
+                    <td className="px-3 py-2.5">{u.inserted}</td>
+                    <td className="px-3 py-2.5">{u.duplicate}</td>
+                    <td className="px-3 py-2.5">{u.notStored}</td>
+                    <td className={`px-3 py-2.5 ${u.notStored === 0 ? "text-success" : "text-amber-300"}`}>{u.message}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

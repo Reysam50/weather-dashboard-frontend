@@ -1,44 +1,38 @@
 "use client";
 
-import QuickExportCard from "@/components/reports/QuickExportCard";
-import ScheduleReportCard from "@/components/reports/ScheduleReportCard";
 import GeneratedReportsCard from "@/components/reports/GeneratedReportsCard";
 import ManualRecoveryUploadCard from "@/components/reports/ManualRecoveryUploadCard";
-import ReportsLoading from "./loading";
+import QuickExportCard from "@/components/reports/QuickExportCard";
+import ScheduleReportCard from "@/components/reports/ScheduleReportCard";
+import { useAuth } from "@/lib/AuthContext";
 import { useStationContext } from "@/lib/StationContext";
 import { useReports } from "@/lib/useReports";
-import { useAuth } from "@/lib/AuthContext";
+import ReportsLoading from "./loading";
 
 /**
- * Reports screen — FR-8 (ad-hoc data export) + FR-9 (scheduled report
- * generation) + FR-11.3 (manual data recovery upload), per
- * api-specification.md §5–6. Rebuilt to match
- * data_export_automated_reporting_redesigned.
- *
- * Role scoping (CONFIRMED in the API spec):
- * - Station Operator: every form here is locked to their one assigned
- *   station — "All Stations" never appears as an option.
- * - Administrator / Technical Team: can create All-Stations schedules and
- *   see everyone's schedules/generated reports, not just their own.
- *
- * Manual Data Recovery is Technical-Team-only (see
- * ManualRecoveryUploadCard.tsx's comment on why that's inferred rather
- * than explicitly confirmed in the spec).
- *
- * Data comes from lib/useReports.ts (GET/POST/DELETE /reports/schedules,
- * GET /reports/generated); the station list comes from StationContext.
+ * Reports screen: quick export, scheduled tasks, saved reports and SD-card
+ * recovery. A Station Operator only ever sees their assigned station(s).
  */
 export default function ReportsPage() {
   const { user } = useAuth();
-  const allowAllStations = user.role !== "station_operator";
-  const canRecoverData = user.role === "technical_team";
-  const { stations } = useStationContext();
-  const { schedules, generated, status, errorMessage, actionError, createSchedule, deleteSchedule, refetch } =
-    useReports();
-  const defaultStationId =
-    user.role === "station_operator" && user.stations !== "all" && user.stations.length > 0
-      ? user.stations[0]
-      : stations[0]?.id ?? "";
+  const isOperator = user.role === "station_operator";
+  const { stations: allStations } = useStationContext();
+  const {
+    schedules,
+    generated,
+    status,
+    errorMessage,
+    notice,
+    showError,
+    dismissNotice,
+    createSchedule,
+    deleteSchedule,
+    refetch,
+  } = useReports();
+
+  const assigned = user.stations === "all" ? [] : user.stations;
+  const stations = isOperator ? allStations.filter((s) => assigned.includes(s.id)) : allStations;
+  const defaultStationId = stations.find((s) => s.id === assigned[0])?.id ?? stations[0]?.id ?? "";
 
   if (status === "loading") return <ReportsLoading />;
 
@@ -61,23 +55,19 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-6">
-      {/* HUD strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 rounded-2xl bg-card-bg border border-border-line font-mono text-xs">
-        <span className="flex items-center gap-1.5 text-primary-container font-semibold uppercase tracking-wider">
-          <span className="material-symbols-outlined text-[16px]">dns</span>
-          Telemetry Archive
-        </span>
-      </div>
+      <h1 className="text-2xl font-bold text-white tracking-tight">Data Export &amp; Automated Reporting</h1>
 
-      <div>
-        <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-bold text-white tracking-tight">Data Export &amp; Automated Reporting</h1>
-        </div>
-      </div>
-
-      {actionError && (
-        <div className="px-4 py-2.5 rounded-xl bg-error/10 border border-error/25 text-error text-xs font-mono">
-          {actionError}
+      {notice && (
+        <div
+          role={notice.kind === "error" ? "alert" : "status"}
+          className={`flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border text-xs font-mono ${
+            notice.kind === "error" ? "bg-error/10 border-error/25 text-error" : "bg-success/10 border-success/25 text-success"
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button type="button" onClick={dismissNotice} aria-label="Dismiss">
+            <span className="material-symbols-outlined text-[16px]">close</span>
+          </button>
         </div>
       )}
 
@@ -89,7 +79,7 @@ export default function ReportsPage() {
           <ScheduleReportCard
             stations={stations}
             schedules={schedules}
-            allowAllStations={allowAllStations}
+            allowAllStations={!isOperator}
             defaultStationId={defaultStationId}
             onCreateSchedule={createSchedule}
             onDeleteSchedule={deleteSchedule}
@@ -97,9 +87,10 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      <GeneratedReportsCard reports={generated} stations={stations} />
+      {/* allStations so names resolve even for reports of other stations */}
+      <GeneratedReportsCard reports={generated} stations={allStations} onError={showError} />
 
-      {canRecoverData && <ManualRecoveryUploadCard stations={stations} />}
+      <ManualRecoveryUploadCard stations={stations} defaultStationId={defaultStationId} />
     </div>
   );
 }

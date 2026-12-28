@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import type { Station, ReportSchedule, ReportFrequency, ReportFormat } from "@/lib/types";
+import { COVERAGE_LABELS, FORMAT_LABELS, FORMAT_STYLES, FREQUENCY_LABELS, scheduleConflict } from "@/lib/reportsDisplay";
+import { formatCatDateTime } from "@/lib/stationDay";
+import type { ReportFormat, ReportFrequency, ReportSchedule, Station } from "@/lib/types";
 import StationScopeSelect from "./StationScopeSelect";
-import { FORMAT_STYLES, recurrenceLabel, nextRunLabel } from "@/lib/reportsDisplay";
 
 interface ScheduleReportCardProps {
   stations: Station[];
@@ -14,19 +15,17 @@ interface ScheduleReportCardProps {
     stationId: string | null;
     frequency: ReportFrequency;
     format: ReportFormat;
-  }) => void;
-  onDeleteSchedule: (id: string) => void;
+  }) => Promise<void>;
+  onDeleteSchedule: (id: string) => Promise<void>;
 }
 
+const SELECT =
+  "bg-[#0e1320] border border-border-line rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-400";
+
 /**
- * Scheduled report configuration — FR-9.1/9.2. Per api-specification.md §6,
- * creating a schedule with stationId: null (All Stations) is
- * Administrator/Technical Team only; a Station Operator's schedules are
- * always scoped to their one assigned station — enforced here by the page
- * passing allowAllStations=false and a locked defaultStationId for that role.
- *
- * Frequencies are Daily / Weekly / Monthly only — "Custom" was removed
- * (11-screen-sync/reports.md §2) to keep scheduling simple.
+ * Scheduled reports. "All stations" is Administrator/Technical Team only; the
+ * page passes allowAllStations=false and only the assigned station(s) to a
+ * Station Operator.
  */
 export default function ScheduleReportCard({
   stations,
@@ -36,88 +35,79 @@ export default function ScheduleReportCard({
   onCreateSchedule,
   onDeleteSchedule,
 }: ScheduleReportCardProps) {
-  const [stationId, setStationId] = useState<string | null>(defaultStationId);
+  const [picked, setPicked] = useState<string | null>(defaultStationId);
   const [frequency, setFrequency] = useState<ReportFrequency>("daily");
   const [format, setFormat] = useState<ReportFormat>("csv");
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  function handleSubmit(e: React.FormEvent) {
+  const stationId =
+    (picked === null && allowAllStations) || stations.some((s) => s.id === picked) ? picked : defaultStationId;
+  const conflict = scheduleConflict(schedules, stationId, frequency, format);
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    onCreateSchedule({ stationId, frequency, format });
+    if (conflict.duplicate || stationId === "") return;
+    setBusy(true);
+    await onCreateSchedule({ stationId, frequency, format });
+    setBusy(false);
   }
 
   function stationName(id: string | null) {
-    if (id === null) return "All Stations";
+    if (id === null) return "All stations";
     return stations.find((s) => s.id === id)?.name ?? "Unknown station";
   }
 
   return (
     <div className="bg-card-bg rounded-2xl p-5 border border-border-line shadow-md h-full flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-secondary/10 text-secondary flex items-center justify-center flex-shrink-0">
-            <span className="material-symbols-outlined text-[20px]">schedule</span>
-          </div>
-          <div>
-            <h2 className="text-sm font-bold text-white">Scheduled Automated Reports</h2>
-            <p className="text-xs text-on-surface-variant">Recurring telemetry compilations, delivered as downloadable files (no email in v1).</p>
-          </div>
+      <div className="flex items-center gap-2.5">
+        <div className="w-9 h-9 rounded-lg bg-secondary/10 text-secondary flex items-center justify-center flex-shrink-0">
+          <span className="material-symbols-outlined text-[20px]">schedule</span>
+        </div>
+        <div>
+          <h2 className="text-sm font-bold text-white">Scheduled Tasks</h2>
+          <p className="text-xs text-on-surface-variant">Reports made automatically and kept under Saved Reports.</p>
         </div>
       </div>
 
-      <div className="p-3 rounded-xl bg-[#080c14] border border-border-line">
-        <p className="font-mono text-[11px] text-on-surface-variant uppercase mb-2">Define New Report Recurrence</p>
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-4 gap-2 font-mono text-xs">
-          <StationScopeSelect
-            stations={stations}
-            value={stationId}
-            onChange={setStationId}
-            allowAllStations={allowAllStations}
-            disabled={!allowAllStations && stations.length <= 1}
-          />
-
-          <select
-            value={frequency}
-            onChange={(e) => setFrequency(e.target.value as ReportFrequency)}
-            className="bg-[#0e1320] border border-border-line rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-400"
-          >
-            <option value="daily">Daily (00:00 UTC)</option>
-            <option value="weekly">Weekly (Mon 00:00 UTC)</option>
-            <option value="monthly">Monthly (1st 00:00 UTC)</option>
+      <div className="p-3 rounded-xl bg-[#080c14] border border-border-line font-mono text-xs">
+        <p className="text-[11px] text-on-surface-variant uppercase mb-2">New schedule</p>
+        <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+          <StationScopeSelect stations={stations} value={stationId} onChange={setPicked} allowAllStations={allowAllStations} />
+          <select aria-label="How often" value={frequency} onChange={(e) => setFrequency(e.target.value as ReportFrequency)} className={SELECT}>
+            {(Object.keys(FREQUENCY_LABELS) as ReportFrequency[]).map((f) => (
+              <option key={f} value={f}>
+                {FREQUENCY_LABELS[f]}
+              </option>
+            ))}
           </select>
-
-          <select
-            value={format}
-            onChange={(e) => setFormat(e.target.value as ReportFormat)}
-            className="bg-[#0e1320] border border-border-line rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-400"
-          >
-            <option value="csv">Format: CSV</option>
-            <option value="xls">Format: XLS</option>
-            <option value="xlsx">Format: XLSX</option>
-            <option value="pdf">Format: PDF</option>
+          <select aria-label="File format" value={format} onChange={(e) => setFormat(e.target.value as ReportFormat)} className={SELECT}>
+            {(Object.keys(FORMAT_LABELS) as ReportFormat[]).map((f) => (
+              <option key={f} value={f}>
+                {FORMAT_LABELS[f]}
+              </option>
+            ))}
           </select>
-
           <button
             type="submit"
-            className="flex items-center justify-center gap-1.5 py-2 rounded-lg bg-primary-container hover:bg-primary text-slate-950 font-bold transition-colors"
+            disabled={busy || conflict.duplicate || stationId === ""}
+            className="flex items-center justify-center gap-1.5 py-2 rounded-lg bg-primary-container hover:bg-primary text-slate-950 font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <span className="material-symbols-outlined text-[16px]">add_circle</span>
             Schedule
           </button>
-
         </form>
+        {conflict.hint && <p className="mt-2 text-[11px] text-secondary">{conflict.hint}</p>}
       </div>
 
       <div>
-        <div className="flex items-center justify-between mb-2 font-mono text-[11px] text-on-surface-variant uppercase">
-          <span>Active Recurring Pipelines</span>
-          <span className="text-primary-container font-semibold">{schedules.length} DAEMONS RUNNING</span>
-        </div>
+        <p className="mb-2 font-mono text-[11px] text-on-surface-variant uppercase">Active Schedules ({schedules.length})</p>
         {schedules.length === 0 ? (
           <p className="py-4 text-sm text-on-surface-variant text-center">No scheduled reports yet.</p>
         ) : (
           <div className="divide-y divide-border-line border-t border-border-line font-mono text-xs">
             {schedules.map((schedule) => (
-              <div key={schedule.id} className="flex items-center justify-between py-3 gap-3">
+              <div key={schedule.id} className="flex flex-wrap items-center justify-between py-3 gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-white truncate">{stationName(schedule.stationId)}</span>
@@ -125,32 +115,44 @@ export default function ScheduleReportCard({
                       {schedule.format}
                     </span>
                   </div>
-                  <p className="text-[11px] text-on-surface-variant">
-                    {recurrenceLabel(schedule)} • {schedule.createdBy}
-                  </p>
+                  <p className="text-[11px] text-on-surface-variant">{COVERAGE_LABELS[schedule.frequency]}</p>
+                  <p className="text-[11px] text-on-surface-variant">Set up by {schedule.createdByName}</p>
                 </div>
                 <div className="flex items-center gap-3 flex-shrink-0">
                   <div className="text-right">
-                    <div className="text-[10px] text-on-surface-variant">NEXT RUN</div>
-                    <div className="text-primary-container font-semibold">{nextRunLabel(schedule)}</div>
+                    <div className="text-[10px] text-on-surface-variant uppercase">Next report</div>
+                    <div className="text-primary-container font-semibold">{formatCatDateTime(schedule.nextRunAt)} CAT</div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteSchedule(schedule.id)}
-                    className="px-2.5 py-1 rounded bg-error/10 hover:bg-error/20 text-error font-semibold transition-colors"
-                  >
-                    Terminate
-                  </button>
+                  {confirmingId === schedule.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onDeleteSchedule(schedule.id);
+                          setConfirmingId(null);
+                        }}
+                        className="px-2.5 py-1 rounded bg-error/20 text-error font-semibold"
+                      >
+                        Delete
+                      </button>
+                      <button type="button" onClick={() => setConfirmingId(null)} className="px-2.5 py-1 rounded bg-card-bg-subtle text-slate-300">
+                        Keep
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingId(schedule.id)}
+                      className="px-2.5 py-1 rounded bg-error/10 hover:bg-error/20 text-error font-semibold transition-colors"
+                    >
+                      Delete Schedule
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
           </div>
         )}
-      </div>
-
-      <div className="flex items-start gap-2 p-2.5 rounded-lg bg-[#080c14] border border-border-line text-[11px] font-mono text-on-surface-variant">
-        <span className="material-symbols-outlined text-[14px] text-primary-container flex-shrink-0">info</span>
-        <span>Delivery note: reports write to the server&apos;s report storage with zero write blocking.</span>
       </div>
     </div>
   );
