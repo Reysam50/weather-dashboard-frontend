@@ -1,48 +1,72 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { apiFetch } from "./api";
+import { ApiError, apiFetch } from "./api";
 import { mapReading, type ApiStationReading } from "./apiMappers";
 import type { StationReading } from "./types";
 
-/**
- * Lightweight "what is this station reporting right now" lookup for the
- * map's inspect pod: the latest reading plus the last 12 hours of hourly
- * readings for its sparkline. Any failure (including a station that has
- * never reported) just yields an empty snapshot — the pod then shows its
- * own "no telemetry" state rather than a page-level error.
- */
-export function useStationSnapshot(stationId: string) {
-  const [latest, setLatest] = useState<StationReading | null>(null);
-  const [recent, setRecent] = useState<StationReading[]>([]);
-  const [loading, setLoading] = useState(true);
+interface Snapshot {
+  stationId: string;
+  latest: StationReading | null;
+  recent: StationReading[];
+  /** Sum of hourly rain since the station-day start; null if nothing was reported. */
+  rainToday: number | null;
+  failed: boolean;
+}
+
+/** Map station card data, refreshed every 60 s. */
+export function useStationSnapshot(stationId: string, dayStartMs: number) {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    const from = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
-    const params = new URLSearchParams({ resolution: "hour", from, to: new Date().toISOString() });
-    Promise.all([
-      apiFetch<ApiStationReading>(`/telemetry/${stationId}/latest`),
-      apiFetch<{ readings: ApiStationReading[] }>(`/telemetry/${stationId}?${params}`),
-    ])
-      .then(([l, h]) => {
-        if (cancelled) return;
-        setLatest(mapReading(l));
-        setRecent(h.readings.map(mapReading));
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setLatest(null);
-        setRecent([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+
+    async function hourly(fromMs: number) {
+      const params = new URLSearchParams({ resolution: "hour", from: new Date(fromMs).toISOString(), to: new Date().toISOString() });
+      const res = await apiFetch<{ readings: ApiStationReading[] }>(`/telemetry/${stationId}?${params}`);
+      return res.readings.map(mapReading);
+    }
+
+    async function load() {
+      try {
+        const [latest, recent, today] = await Promise.all([
+          apiFetch<ApiStationReading>(`/telemetry/${stationId}/latest`)
+            .then(mapReading)
+            .catch((e) => {
+              if (e instanceof ApiError && e.status === 404) return null; // never reported
+              throw e;
+            }),
+          hourly(Date.now() - 12 * 3_600_000),
+          hourly(dayStartMs),
+        ]);
+        const rain = today.map((r) => r.minAvgRain_mm).filter((v): v is number => v !== null);
+        const rainToday = rain.length ? rain.reduce((a, b) => a + b, 0) : null;
+        if (!cancelled) setSnapshot({ stationId, latest, recent, rainToday, failed: false });
+      } catch {
+        // Keep this station's last good values and say the refresh failed.
+        if (!cancelled)
+          setSnapshot((old) =>
+            old?.stationId === stationId
+              ? { ...old, failed: true }
+              : { stationId, latest: null, recent: [], rainToday: null, failed: true },
+          );
+      }
+    }
+
+    void load();
+    const timer = setInterval(load, 60_000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
-  }, [stationId]);
+  }, [stationId, dayStartMs]);
 
-  return { latest, recent, loading };
+  const current = snapshot?.stationId === stationId ? snapshot : null;
+  return {
+    loading: !current,
+    latest: current?.latest ?? null,
+    recent: current?.recent ?? [],
+    rainToday: current?.rainToday ?? null,
+    failed: current?.failed ?? false,
+  };
 }

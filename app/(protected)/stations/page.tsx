@@ -1,21 +1,41 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import StationInspectPod from "@/components/map/StationInspectPod";
 import FleetInventoryTable from "@/components/map/FleetInventoryTable";
 import ProvisionStationModal from "@/components/map/ProvisionStationModal";
 import EditStationModal from "@/components/map/EditStationModal";
+import MapSearchBox from "@/components/map/MapSearchBox";
+import type { Place } from "@/lib/photon";
 import CalibrationDrawer from "@/components/map/CalibrationDrawer";
 import { useStationContext } from "@/lib/StationContext";
 import { mapStation } from "@/lib/apiMappers";
 import { ROLE_LABELS } from "@/lib/mockAuth";
 import { useAuth } from "@/lib/AuthContext";
-import { DEFAULT_CALIBRATION, type CalibrationOffsets } from "@/lib/calibration";
 import { useAdminSettings } from "@/lib/AdminSettingsContext";
-import { getStationHardware } from "@/lib/stationHardware";
+import { downloadText, toCsv } from "@/lib/csv";
+import { stationStatusText } from "@/lib/stationStatus";
 import { apiFetch, ApiError } from "@/lib/api";
 import type { Station } from "@/lib/types";
+
+type MapLayer = "dark" | "light" | "terrain";
+
+const LAYERS: { key: MapLayer; label: string; icon: string }[] = [
+  { key: "dark", label: "Dark", icon: "dark_mode" },
+  { key: "light", label: "Light", icon: "light_mode" },
+  { key: "terrain", label: "Terrain", icon: "terrain" },
+];
+
+/** This user's own choice; null until they make one. Not cleared at logout. */
+function readLayer(key: string): MapLayer | null {
+  try {
+    const stored = window.localStorage.getItem(key);
+    return LAYERS.find((l) => l.key === stored)?.key ?? null;
+  } catch {
+    return null;
+  }
+}
 
 const StationMap = dynamic(() => import("@/components/map/StationMap"), {
   ssr: false,
@@ -31,7 +51,7 @@ const StationMap = dynamic(() => import("@/components/map/StationMap"), {
  * station_management_map_hardware_provisioning_redesigned Stitch screen.
  *
  * Visibility/permissions (CONFIRMED, stakeholder-analysis.md):
- * - Technical Team: full access — provision/calibrate/ping stations.
+ * - Technical Team: full access — provision/calibrate stations.
  * - Administrator: read-only — select, search, view fleet analytics.
  * - Station Operator: no access to this page (enforced at the header nav
  *   level in lib/headerNav.ts; the backend is the real security boundary).
@@ -47,8 +67,7 @@ const StationMap = dynamic(() => import("@/components/map/StationMap"), {
  * Stations come from StationContext (GET /stations); Provision/Edit call
  * POST /stations and PATCH /stations/{id} and only update the map once the
  * server confirms — a failed save shows an error and changes nothing.
- * Calibration offsets have no backing endpoint in the spec yet, so they
- * remain local to this session (see CalibrationDrawer.tsx).
+ * Calibration is saved per station on the backend (CalibrationDrawer.tsx).
  */
 export default function StationsPage() {
   const { user } = useAuth();
@@ -58,16 +77,20 @@ export default function StationsPage() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const { settings } = useAdminSettings();
-  const [layer, setLayer] = useState<"dark" | "light" | "terrain">("dark");
-  // The basemap default is a real Admin setting (System & Map Preferences
-  // tab), shared live via AdminSettingsContext — so changing it there
-  // updates this screen immediately, with no reload or renavigation
-  // needed. Skips re-syncing while "terrain" is active so switching to
-  // Elevation Terrain here isn't silently undone by an unrelated settings
-  // change elsewhere.
-  useEffect(() => {
-    setLayer((current) => (current === "terrain" ? current : settings.mapTheme));
-  }, [settings.mapTheme]);
+  const layerKey = `map-layer:v1:${user.id}`;
+  // Read synchronously on first render so there is no dark flash.
+  const [chosenLayer, setChosenLayer] = useState(() => readLayer(layerKey));
+  // Until the person chooses, follow the Admin default.
+  const layer: MapLayer = chosenLayer ?? settings.mapTheme;
+
+  function chooseLayer(next: MapLayer) {
+    setChosenLayer(next);
+    try {
+      window.localStorage.setItem(layerKey, next);
+    } catch {
+      // Storage blocked: the choice still applies until the page is closed.
+    }
+  }
   const [isProvisioning, setIsProvisioning] = useState(false);
   const [isPlacingStation, setIsPlacingStation] = useState(false);
   // Which flow a map click/re-pick currently belongs to — Provision (new
@@ -79,30 +102,21 @@ export default function StationsPage() {
   const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [saveEditError, setSaveEditError] = useState<string | null>(null);
   const [calibratingStation, setCalibratingStation] = useState<Station | null>(null);
-  const [calibrationOverrides, setCalibrationOverrides] = useState<
-    Record<string, CalibrationOffsets>
-  >({});
   const [recenterSignal, setRecenterSignal] = useState(0);
 
   const selectedStation = stations.find((s) => s.id === selectedStationId) ?? null;
 
-  const filteredStations = useMemo(() => {
-    if (!searchQuery.trim()) return stations;
+  const [flyTarget, setFlyTarget] = useState<{ lat: number; lng: number; nonce: number } | null>(null);
+  const [place, setPlace] = useState<Place | null>(null);
+
+  const matches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return stations.filter((s) => {
-      const hw = getStationHardware(s.id);
-      return s.name.toLowerCase().includes(q) || hw.geolocationLabel.toLowerCase().includes(q);
-    });
+    return stations.filter((s) => s.name.toLowerCase().includes(q) || s.particleDeviceId.toLowerCase().includes(q));
   }, [stations, searchQuery]);
+  // The map must never go blank: with no match, every station stays visible.
+  const filteredStations = matches.length > 0 ? matches : stations;
 
   const onlineCount = stations.filter((s) => s.status === "online").length;
-  const centroid =
-    stations.length > 0
-      ? {
-          lat: stations.reduce((sum, s) => sum + s.latitude, 0) / stations.length,
-          lng: stations.reduce((sum, s) => sum + s.longitude, 0) / stations.length,
-        }
-      : { lat: -15.7861, lng: 35.0058 };
 
   function handleMapClickForPlacement(lat: number, lng: number) {
     setIsPlacingStation(false);
@@ -115,7 +129,6 @@ export default function StationsPage() {
   }
 
   function handleRepickLocation() {
-    setIsProvisioning(false);
     setPlacementTarget("create");
     setIsPlacingStation(true);
   }
@@ -136,6 +149,7 @@ export default function StationsPage() {
     particleDeviceId: string;
     latitude: number;
     longitude: number;
+    elevationM: number | null;
   }) {
     setIsSavingStation(true);
     setSaveStationError(null);
@@ -150,6 +164,7 @@ export default function StationsPage() {
           latitude: newStation.latitude,
           longitude: newStation.longitude,
           particle_device_id: newStation.particleDeviceId,
+          elevation_m: newStation.elevationM,
         }),
       });
       const station = mapStation(created);
@@ -174,13 +189,13 @@ export default function StationsPage() {
 
   async function handleSaveEditedStation(
     id: string,
-    updates: { name: string; particleDeviceId: string; latitude: number; longitude: number }
+    updates: { name: string; particleDeviceId: string; latitude: number; longitude: number; elevationM: number | null }
   ) {
     setIsSavingEdit(true);
     setSaveEditError(null);
     try {
       // PATCH /stations/{id} (Technical Team only, api-specification.md §4)
-      // — accepts any subset of these fields; we always send all four
+      // — accepts any subset of these fields; we always send all of them
       // since the form always has current values for each.
       const updated = await apiFetch<Parameters<typeof mapStation>[0]>(`/stations/${id}`, {
         method: "PATCH",
@@ -189,6 +204,7 @@ export default function StationsPage() {
           latitude: updates.latitude,
           longitude: updates.longitude,
           particle_device_id: updates.particleDeviceId,
+          elevation_m: updates.elevationM,
         }),
       });
       const station = mapStation(updated);
@@ -208,71 +224,26 @@ export default function StationsPage() {
     }
   }
 
-  function handleCalibrateSave(stationId: string, offsets: CalibrationOffsets) {
-    setCalibrationOverrides((prev) => ({ ...prev, [stationId]: offsets }));
-  }
-
-  function handleSyncFleet() {
-    // Re-fetches the station list (GET /stations) so status/last-seen
-    // reflect what the server currently knows.
-    refetchStations();
-  }
-
   function handleExportCsv() {
     const header = [
-      "Station",
-      "Latitude",
-      "Longitude",
-      "Particle Device ID",
-      "Firmware",
-      "Status",
-      "Last Seen",
-      "Baro Offset (hPa)",
-      "Temp Offset (C)",
+      "Station", "Latitude", "Longitude", "Device ID", "Elevation (m)", "Status",
+      "Last Data (UTC)", "Temperature Offset (C)", "Pressure Offset (hPa)",
     ];
-    const rows = stations.map((s) => {
-      const hw = getStationHardware(s.id);
-      const calib = calibrationOverrides[s.id] ?? DEFAULT_CALIBRATION;
-      return [
-        s.name,
-        s.latitude,
-        s.longitude,
-        s.particleDeviceId,
-        hw.firmware,
-        s.status,
-        s.lastSeenAt ?? "",
-        calib.baroOffsetHpa,
-        calib.tempOffsetC,
-      ];
-    });
-    const csv = [header, ...rows].map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "station-fleet-inventory.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+    const rows = filteredStations.map((s) => [
+      s.name, s.latitude, s.longitude, s.particleDeviceId, s.elevationM,
+      stationStatusText(s, Date.now()), s.lastSeenAt,
+      s.calibration.tempOffsetC, s.calibration.pressureOffsetHpa,
+    ]);
+    downloadText("weather-stations.csv", toCsv(header, rows));
   }
 
   return (
     <div className="space-y-6">
       {/* HUD strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 rounded-2xl bg-card-bg border border-border-line font-mono text-xs">
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="flex items-center gap-1.5 text-slate-300">
-            <span className="material-symbols-outlined text-[16px] text-primary-container">hub</span>
-            GEO-GRID SECTOR: <strong className="text-white">SOUTHERN MALAWI</strong>
-          </span>
-          <span className="flex items-center gap-1.5 text-slate-400">
-            <span className="material-symbols-outlined text-[16px]">my_location</span>
-            REF: {Math.abs(centroid.lat).toFixed(4)}°S, {centroid.lng.toFixed(4)}°E
-          </span>
-          <span className="flex items-center gap-1.5 text-emerald-400 font-semibold">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            AWS MESH: {onlineCount} NODE{onlineCount === 1 ? "" : "S"} ACTIVE
-          </span>
-        </div>
+        <span className="text-slate-300">
+          {stations.length} station{stations.length === 1 ? "" : "s"} · {onlineCount} online · {stations.length - onlineCount} offline or no data
+        </span>
         <span className="px-2.5 py-1 rounded-md bg-amber-500/10 border border-amber-500/20 text-secondary font-semibold">
           ROLE: {ROLE_LABELS[user.role]}
         </span>
@@ -280,58 +251,37 @@ export default function StationsPage() {
 
       {/* Search + layer switcher + provision */}
       <div className="flex flex-wrap items-center gap-2.5">
-        <div className="relative flex-1 min-w-[220px]">
-          <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-slate-500">
-            search
-          </span>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search location, district, station..."
-            className="w-full bg-card-bg border border-border-line rounded-xl pl-10 pr-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 transition-colors"
-          />
-        </div>
+        <MapSearchBox
+          value={searchQuery}
+          onChange={setSearchQuery}
+          matches={matches}
+          onSelectStation={(s) => {
+            setSearchQuery("");
+            setSelectedStationId(s.id);
+            setFlyTarget({ lat: s.latitude, lng: s.longitude, nonce: Date.now() });
+          }}
+          onSelectPlace={(p) => {
+            setSearchQuery("");
+            setPlace(p);
+            setFlyTarget({ lat: p.lat, lng: p.lng, nonce: Date.now() });
+          }}
+        />
 
         <div className="flex items-center bg-card-bg border border-border-line rounded-xl p-1 font-mono text-xs">
-          <button
-            type="button"
-            onClick={() => setLayer("dark")}
-            className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors ${
-              layer === "dark" ? "bg-cyan-500/20 text-primary-container font-semibold" : "text-slate-400 hover:text-white"
-            }`}
-          >
-            <span className="material-symbols-outlined text-[15px]">dark_mode</span>
-            Dark Tactical
-          </button>
-          <button
-            type="button"
-            onClick={() => setLayer("terrain")}
-            className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors ${
-              layer === "terrain" ? "bg-cyan-500/20 text-primary-container font-semibold" : "text-slate-400 hover:text-white"
-            }`}
-          >
-            <span className="material-symbols-outlined text-[15px]">terrain</span>
-            Elevation Terrain
-          </button>
-          <button
-            type="button"
-            disabled
-            title="Needs a connected weather-radar data provider — not wired up yet"
-            className="px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-slate-600 cursor-not-allowed"
-          >
-            <span className="material-symbols-outlined text-[15px]">radar</span>
-            Rain Radar
-          </button>
-          <button
-            type="button"
-            disabled
-            title="Needs a connected wind-vector data provider — not wired up yet"
-            className="px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-slate-600 cursor-not-allowed"
-          >
-            <span className="material-symbols-outlined text-[15px]">air</span>
-            Wind Vectors
-          </button>
+          {LAYERS.map(({ key, label, icon }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={layer === key}
+              onClick={() => chooseLayer(key)}
+              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors ${
+                layer === key ? "bg-cyan-500/20 text-primary-container font-semibold" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <span className="material-symbols-outlined text-[15px]">{icon}</span>
+              {label}
+            </button>
+          ))}
         </div>
 
         {canManage && (
@@ -340,13 +290,13 @@ export default function StationsPage() {
             onClick={() => {
               setPendingCoords(null);
               setPlacementTarget("create");
-              setIsPlacingStation(true);
+              setIsProvisioning(true);
             }}
             disabled={isPlacingStation}
             className="px-4 py-2.5 rounded-xl bg-primary-container hover:bg-primary text-slate-950 font-bold text-sm flex items-center gap-1.5 transition-colors shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
           >
             <span className="material-symbols-outlined text-[18px]">add_circle</span>
-            {isPlacingStation && placementTarget === "create" ? "Click the map to place it…" : "Provision New AWS Station"}
+            {isPlacingStation && placementTarget === "create" ? "Click the map to place it…" : "Add Station"}
           </button>
         )}
       </div>
@@ -378,7 +328,15 @@ export default function StationsPage() {
             </button>
           </div>
         )}
+        {place && (
+          <button type="button" onClick={() => setPlace(null)}
+            className="absolute top-3 left-3 z-[1000] max-w-[80%] truncate rounded-full bg-card-bg border border-border-line px-3 py-1.5 text-xs text-white">
+            Showing {place.label} ✕
+          </button>
+        )}
         <StationMap
+          searchMarker={place}
+          flyToPlace={flyTarget}
           stations={filteredStations}
           selectedStationId={selectedStationId}
           onSelectStation={setSelectedStationId}
@@ -394,7 +352,7 @@ export default function StationsPage() {
         {selectedStation && !isPlacingStation && (
           <StationInspectPod
             station={selectedStation}
-            onCalibrate={setCalibratingStation}
+            onCalibrate={canManage ? setCalibratingStation : undefined}
             onEdit={
               canManage
                 ? (station) => {
@@ -410,7 +368,7 @@ export default function StationsPage() {
       {/* Fleet inventory */}
       <FleetInventoryTable
         stations={filteredStations}
-        calibrationOverrides={calibrationOverrides}
+        total={stations.length}
         canManage={canManage}
         onCalibrate={setCalibratingStation}
         onEdit={(station) => {
@@ -418,11 +376,11 @@ export default function StationsPage() {
           setEditingStation(station);
         }}
         onExportCsv={handleExportCsv}
-        onSyncFleet={handleSyncFleet}
       />
 
       {isProvisioning && (
         <ProvisionStationModal
+          hidden={isPlacingStation}
           initialLatitude={pendingCoords?.lat}
           initialLongitude={pendingCoords?.lng}
           onRepickLocation={handleRepickLocation}
@@ -437,8 +395,9 @@ export default function StationsPage() {
         />
       )}
 
-      {editingStation && !isPlacingStation && (
+      {editingStation && (
         <EditStationModal
+          hidden={isPlacingStation}
           station={editingStation}
           pendingCoords={editPendingCoords}
           onRepickLocation={handleRepickLocationForEdit}
@@ -455,9 +414,10 @@ export default function StationsPage() {
 
       {calibratingStation && (
         <CalibrationDrawer
-          station={calibratingStation}
-          current={calibrationOverrides[calibratingStation.id] ?? DEFAULT_CALIBRATION}
-          onSave={handleCalibrateSave}
+          key={calibratingStation.id}
+          station={stations.find((x) => x.id === calibratingStation.id) ?? calibratingStation}
+          canEdit={canManage}
+          onSaved={refetchStations}
           onClose={() => setCalibratingStation(null)}
         />
       )}

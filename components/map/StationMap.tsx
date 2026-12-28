@@ -5,37 +5,34 @@ import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap } from "re
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Station } from "@/lib/types";
+import { STATE_STYLES, stationState, type StationState } from "@/lib/stationStatus";
 import { searchLocation } from "@/lib/geocode";
 
-function statusDivIcon(status: Station["status"], isSelected: boolean) {
-  // Cyan for the selected station, amber for other online stations, red
-  // for offline — matches the Station Map redesign's legend (Online AWS /
-  // Normal / Offline). Previously plain green/red; retinted to the site's
-  // shared cyan/amber/error palette (tailwind.config.js) so this map
-  // matches the rest of the app now that every screen shares one theme.
-  const color = status === "offline" ? "#ffb4ab" : isSelected ? "#00e5ff" : "#ffb95f";
-  const size = isSelected ? 18 : 14;
-  const ring = isSelected ? `0 0 0 4px #00e5ff55, 0 0 0 8px ${color}33` : `0 0 0 4px ${color}33`;
-  const pulseClass = status === "offline" ? "animate-ping" : isSelected ? "animate-pulse" : "";
+const ICONS = new Map<string, L.DivIcon>();
 
-  return L.divIcon({
+/** Colour is the station's real state. Selection only adds size and a cyan ring.
+ * Cached so Leaflet doesn't rebuild markers on every render. */
+function statusDivIcon(state: StationState, isSelected: boolean) {
+  const key = `${state}-${isSelected}`;
+  const cached = ICONS.get(key);
+  if (cached) return cached;
+
+  const color = STATE_STYLES[state].color;
+  const size = isSelected ? 20 : 14;
+  // Pulsing means alive, so only online markers pulse.
+  const pulse =
+    state === "online"
+      ? `<span class="animate-ping" style="position:absolute;inset:-4px;border-radius:9999px;background:${color};opacity:0.35;"></span>`
+      : "";
+  const ring = isSelected ? "box-shadow:0 0 0 4px #00e5ff;" : "";
+  const icon = L.divIcon({
     className: "",
-    html: `
-      <span style="position:relative; display:block; width:${size}px; height:${size}px;">
-        ${
-          pulseClass
-            ? `<span class="${pulseClass}" style="position:absolute; inset:-6px; border-radius:9999px; background:${color}; opacity:0.35;"></span>`
-            : ""
-        }
-        <span style="
-          position:relative; display:block; width:${size}px; height:${size}px; border-radius:9999px;
-          background:${color}; border:2px solid rgba(255,255,255,0.9);
-          box-shadow:${ring};
-        "></span>
-      </span>`,
+    html: `<span style="position:relative;display:block;width:${size}px;height:${size}px;">${pulse}<span style="position:relative;display:block;width:${size}px;height:${size}px;box-sizing:border-box;border-radius:9999px;background:${color};border:2px solid white;${ring}"></span></span>`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
   });
+  ICONS.set(key, icon);
+  return icon;
 }
 
 const PENDING_ICON = L.divIcon({
@@ -69,6 +66,7 @@ interface StationMapProps {
   mapTheme?: "light" | "dark";
   onLocationFound?: (lat: number, lng: number, label: string) => void;
   searchMarker?: { lat: number; lng: number; label: string } | null;
+  flyToPlace?: FlyTarget | null;
   /**
    * "Elevation Terrain" layer toggle from the Station Map redesign. Uses
    * OpenTopoMap (real topographic tiles, free, no API key) instead of
@@ -101,14 +99,49 @@ function ClickHandler({ onMapClick }: { onMapClick?: (lat: number, lng: number) 
 
 function FlyToStation({ station }: { station: Station | undefined }) {
   const map = useMap();
+  const previous = useRef<Station | undefined>(undefined);
 
   useEffect(() => {
     if (!station) return;
-    map.flyTo([station.latitude, station.longitude], Math.max(map.getZoom(), 12), {
-      duration: 1,
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [station?.id, station?.latitude, station?.longitude]);
+    const before = previous.current;
+    previous.current = station;
+    // The first selection is left to FitOnLoad; fly only when it changes or moves.
+    if (!before) return;
+    if (before.id === station.id && before.latitude === station.latitude && before.longitude === station.longitude) return;
+    map.flyTo([station.latitude, station.longitude], Math.max(map.getZoom(), 12), { duration: 1 });
+  }, [map, station]);
+
+  return null;
+}
+
+/** Fits the map to the stations once, when they first arrive. */
+function FitOnLoad({ stations }: { stations: Station[] }) {
+  const map = useMap();
+  const done = useRef(false);
+
+  useEffect(() => {
+    if (done.current || stations.length === 0) return;
+    done.current = true;
+    const bounds = L.latLngBounds(stations.map((s) => [s.latitude, s.longitude] as [number, number]));
+    map.fitBounds(bounds, { padding: [60, 60], maxZoom: 12, animate: false });
+  }, [map, stations]);
+
+  return null;
+}
+
+export interface FlyTarget {
+  lat: number;
+  lng: number;
+  /** Changes on every request, so choosing the same place twice flies again. */
+  nonce: number;
+}
+
+function FlyToPlace({ target }: { target?: FlyTarget | null }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (target) map.flyTo([target.lat, target.lng], 12, { duration: 1 });
+  }, [map, target]);
 
   return null;
 }
@@ -171,16 +204,20 @@ function MapControls({ stations, onRecenter }: { stations: Station[]; onRecenter
 }
 
 function MapLegend() {
+  const items = [
+    ["Online", STATE_STYLES.online.color],
+    ["Offline", STATE_STYLES.offline.color],
+    ["No data yet", STATE_STYLES.no_data.color],
+  ];
   return (
     <div className="absolute bottom-4 right-4 z-[1000] bg-card-bg/90 backdrop-blur border border-border-line rounded-lg px-3 py-2 flex items-center gap-3 font-mono text-[10px] text-on-surface-variant shadow-lg">
+      {items.map(([label, color]) => (
+        <span key={label} className="flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: color }} /> {label}
+        </span>
+      ))}
       <span className="flex items-center gap-1.5">
-        <span className="w-2 h-2 rounded-full bg-primary-container" /> Online AWS
-      </span>
-      <span className="flex items-center gap-1.5">
-        <span className="w-2 h-2 rounded-full bg-secondary" /> Normal
-      </span>
-      <span className="flex items-center gap-1.5">
-        <span className="w-2 h-2 rounded-full bg-error" /> Offline
+        <span className="w-2 h-2 rounded-full ring-2 ring-cyan-400" /> Selected
       </span>
     </div>
   );
@@ -262,6 +299,7 @@ export default function StationMap({
   mapTheme = "light",
   onLocationFound,
   searchMarker,
+  flyToPlace,
   terrainMode = false,
   recenterSignal,
   onRecenterClick,
@@ -279,15 +317,15 @@ export default function StationMap({
   const selectedStation = stations.find((s) => s.id === selectedStationId);
 
   return (
+    // MapContainer reads className only once, so the theme class lives on this wrapper.
+    <div className={`h-full w-full ${!terrainMode && mapTheme === "dark" ? "invert-map" : ""}`}>
     <MapContainer
       center={center}
       zoom={9}
       scrollWheelZoom
       zoomControl={!showControls}
       style={{ height: "100%", width: "100%" }}
-      className={`rounded-2xl overflow-hidden station-map ${
-        !terrainMode && mapTheme === "dark" ? "invert-map" : ""
-      }`}
+      className="rounded-2xl overflow-hidden station-map"
     >
       {terrainMode ? (
         <TileLayer
@@ -302,7 +340,9 @@ export default function StationMap({
       )}
 
       {onMapClick && <ClickHandler onMapClick={onMapClick} />}
+      <FitOnLoad stations={stations} />
       <FlyToStation station={selectedStation} />
+      <FlyToPlace target={flyToPlace} />
       {showControls && <RecenterOnSignal stations={stations} signal={recenterSignal} />}
       {onLocationFound && <LocationSearchOverlay onFound={onLocationFound} />}
       {showControls && (
@@ -314,7 +354,7 @@ export default function StationMap({
         <Marker
           key={station.id}
           position={[station.latitude, station.longitude]}
-          icon={statusDivIcon(station.status, station.id === selectedStationId)}
+          icon={statusDivIcon(stationState(station), station.id === selectedStationId)}
           eventHandlers={{ click: () => onSelectStation(station.id) }}
         >
           {showPopups && (
@@ -342,5 +382,6 @@ export default function StationMap({
         </Marker>
       )}
     </MapContainer>
+    </div>
   );
 }

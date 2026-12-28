@@ -1,15 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import LocationFields, { parseLocation } from "./LocationFields";
 
 interface NewStationInput {
   name: string;
   particleDeviceId: string;
   latitude: number;
   longitude: number;
+  elevationM: number | null;
 }
-
-const SENSOR_CHECKS = ["MCP9808 [Primary Temp]", "BMP360 [Barometric]", "SHT31 [Humidity]", "451A Rain Gauge Bus"];
 
 export default function ProvisionStationModal({
   initialLatitude,
@@ -19,7 +19,9 @@ export default function ProvisionStationModal({
   onClose,
   isSaving = false,
   error = null,
+  hidden = false,
 }: {
+  hidden?: boolean;
   initialLatitude?: number;
   initialLongitude?: number;
   onRepickLocation: () => void;
@@ -30,45 +32,35 @@ export default function ProvisionStationModal({
 }) {
   const [name, setName] = useState("");
   const [particleDeviceId, setParticleDeviceId] = useState("");
-  const [latitude, setLatitude] = useState(initialLatitude !== undefined ? String(initialLatitude) : "");
-  const [longitude, setLongitude] = useState(initialLongitude !== undefined ? String(initialLongitude) : "");
-  const [testState, setTestState] = useState<"idle" | "running" | "done">("idle");
-  const [checkedCount, setCheckedCount] = useState(0);
+  const [location, setLocation] = useState({
+    latitude: String(initialLatitude ?? ""),
+    longitude: String(initialLongitude ?? ""),
+    elevation: "",
+  });
 
-  const lat = Number(latitude);
-  const lng = Number(longitude);
+  useEffect(() => {
+    if (initialLatitude !== undefined && initialLongitude !== undefined) {
+      setLocation((l) => ({ ...l, latitude: String(initialLatitude), longitude: String(initialLongitude) }));
+    }
+  }, [initialLatitude, initialLongitude]);
+
+  const parsed = parseLocation(location);
   const canSave =
     name.trim().length > 0 &&
     particleDeviceId.trim().length > 0 &&
-    latitude.trim().length > 0 &&
-    longitude.trim().length > 0 &&
-    !Number.isNaN(lat) &&
-    !Number.isNaN(lng);
-
-  function runSensorBusTest() {
-    if (!particleDeviceId.trim()) return;
-    setTestState("running");
-    setCheckedCount(0);
-    SENSOR_CHECKS.forEach((_, i) => {
-      setTimeout(() => {
-        setCheckedCount(i + 1);
-        if (i === SENSOR_CHECKS.length - 1) setTestState("done");
-      }, (i + 1) * 500);
-    });
-  }
+    parsed !== null;
 
   function handleSave() {
-    if (!canSave) return;
+    if (!canSave || !parsed) return;
     onSave({
       name: name.trim(),
       particleDeviceId: particleDeviceId.trim(),
-      latitude: lat,
-      longitude: lng,
+      ...parsed,
     });
   }
 
   return (
-    <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4">
+    <div className={`fixed inset-0 z-[1000] ${hidden ? "hidden" : "flex"} items-center justify-center p-4`}>
       <button
         type="button"
         aria-label="Close provisioning modal"
@@ -82,7 +74,7 @@ export default function ProvisionStationModal({
               <span className="material-symbols-outlined text-primary-container text-[20px]">
                 add_circle
               </span>
-              Provision New AWS Station
+              Add Station
             </h2>
             <p className="text-xs font-mono text-on-surface-variant mt-1">
               Pair a Particle Boron device ID with a new station record.
@@ -124,93 +116,10 @@ export default function ProvisionStationModal({
                 placeholder="e.g. 3a0021000747343232363230"
                 className="flex-1 min-w-0 bg-[#080c14] border border-border-line rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-cyan-400"
               />
-              <button
-                type="button"
-                title="Barcode scanning needs camera/hardware integration — not available in this mock UI yet"
-                disabled
-                className="px-3 rounded-lg border border-border-line text-on-surface-variant opacity-50 cursor-not-allowed flex items-center"
-              >
-                <span className="material-symbols-outlined text-[18px]">barcode_scanner</span>
-              </button>
             </div>
           </label>
 
-          <div className="p-3 rounded-lg bg-[#080c14] border border-border-line space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-mono font-semibold text-slate-300 flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[16px] text-primary-container">pin_drop</span>
-                Location
-              </span>
-              <button
-                type="button"
-                onClick={onRepickLocation}
-                className="text-[11px] font-mono px-2.5 py-1 rounded-md bg-card-bg-subtle border border-border-line text-primary-container hover:bg-slate-700 transition-colors flex items-center gap-1"
-              >
-                <span className="material-symbols-outlined text-[14px]">map</span>
-                Re-pick on Map
-              </button>
-            </div>
-            <p className="text-[10px] text-on-surface-variant -mt-1">
-              Picked by clicking the map. Fine-tune the coordinates below if needed.
-            </p>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-[10px] font-mono text-slate-400 block mb-1">Latitude</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={latitude}
-                  onChange={(e) => setLatitude(e.target.value)}
-                  placeholder="-15.3860"
-                  className="w-full bg-card-bg border border-border-line rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-cyan-400"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[10px] font-mono text-slate-400 block mb-1">Longitude</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={longitude}
-                  onChange={(e) => setLongitude(e.target.value)}
-                  placeholder="35.3182"
-                  className="w-full bg-card-bg border border-border-line rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-cyan-400"
-                />
-              </label>
-            </div>
-          </div>
-
-          <div className="p-3 rounded-lg bg-[#080c14] border border-border-line">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-mono font-semibold text-slate-300">
-                Sensor Bus Diagnostic
-              </span>
-              <button
-                type="button"
-                onClick={runSensorBusTest}
-                disabled={!particleDeviceId.trim() || testState === "running"}
-                className="text-[11px] font-mono px-2.5 py-1 rounded-md bg-card-bg-subtle border border-border-line text-primary-container hover:bg-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {testState === "running" ? "Testing…" : "Run Test"}
-              </button>
-            </div>
-            <ul className="mt-2 space-y-1">
-              {SENSOR_CHECKS.map((label, i) => {
-                const checked = checkedCount > i;
-                return (
-                  <li key={label} className="flex items-center gap-2 text-[11px] font-mono">
-                    <span
-                      className={`material-symbols-outlined text-[15px] ${
-                        checked ? "text-success" : "text-slate-600"
-                      }`}
-                    >
-                      {checked ? "check_circle" : "radio_button_unchecked"}
-                    </span>
-                    <span className={checked ? "text-slate-200" : "text-slate-500"}>{label}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+          <LocationFields value={location} onChange={setLocation} onPickOnMap={onRepickLocation} />
         </div>
 
         <div className="px-5">
@@ -228,7 +137,7 @@ export default function ProvisionStationModal({
             disabled={!canSave || isSaving}
             className="flex-1 py-2.5 rounded-lg bg-primary-container text-slate-950 font-bold text-sm hover:bg-primary transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            {isSaving ? "Provisioning…" : "Provision Station"}
+            {isSaving ? "Adding…" : "Add Station"}
           </button>
           <button
             type="button"

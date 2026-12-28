@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import LocationFields, { parseLocation } from "./LocationFields";
 import type { Station } from "@/lib/types";
 
 export interface EditStationInput {
@@ -8,6 +9,7 @@ export interface EditStationInput {
   particleDeviceId: string;
   latitude: number;
   longitude: number;
+  elevationM: number | null;
 }
 
 /**
@@ -15,8 +17,7 @@ export interface EditStationInput {
  * the map previously only supported placing a *new* station (Provision)
  * with no way to fix a mis-placed pin or correct a typo'd device ID
  * afterwards. Mirrors ProvisionStationModal's location/re-pick UI so the
- * two feel consistent, minus the first-time sensor bus diagnostic (the
- * station's already provisioned and reporting).
+ * two feel consistent.
  */
 export default function EditStationModal({
   station,
@@ -26,7 +27,9 @@ export default function EditStationModal({
   onClose,
   isSaving = false,
   error = null,
+  hidden = false,
 }: {
+  hidden?: boolean;
   station: Station;
   /** Set while the user is mid re-pick — overrides the station's stored
    * coordinates in the form until saved. */
@@ -39,43 +42,36 @@ export default function EditStationModal({
 }) {
   const [name, setName] = useState(station.name);
   const [particleDeviceId, setParticleDeviceId] = useState(station.particleDeviceId);
-  const [latitude, setLatitude] = useState(String(pendingCoords?.lat ?? station.latitude));
-  const [longitude, setLongitude] = useState(String(pendingCoords?.lng ?? station.longitude));
+  const [location, setLocation] = useState({
+    latitude: String(pendingCoords?.lat ?? station.latitude),
+    longitude: String(pendingCoords?.lng ?? station.longitude),
+    elevation: String(station.elevationM ?? ""),
+  });
 
-  // A re-pick lands asynchronously (user closes this modal, clicks the
-  // map, then this modal reopens with new pendingCoords) — sync the
-  // coordinate inputs whenever that happens rather than only reading it
-  // once at mount.
   useEffect(() => {
     if (pendingCoords) {
-      setLatitude(String(pendingCoords.lat));
-      setLongitude(String(pendingCoords.lng));
+      setLocation((l) => ({ ...l, latitude: String(pendingCoords.lat), longitude: String(pendingCoords.lng) }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingCoords?.lat, pendingCoords?.lng]);
 
-  const lat = Number(latitude);
-  const lng = Number(longitude);
+  const parsed = parseLocation(location);
   const canSave =
     name.trim().length > 0 &&
     particleDeviceId.trim().length > 0 &&
-    latitude.trim().length > 0 &&
-    longitude.trim().length > 0 &&
-    !Number.isNaN(lat) &&
-    !Number.isNaN(lng);
+    parsed !== null;
 
   function handleSave() {
-    if (!canSave) return;
+    if (!canSave || !parsed) return;
     onSave(station.id, {
       name: name.trim(),
       particleDeviceId: particleDeviceId.trim(),
-      latitude: lat,
-      longitude: lng,
+      ...parsed,
     });
   }
 
   return (
-    <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4">
+    <div className={`fixed inset-0 z-[1000] ${hidden ? "hidden" : "flex"} items-center justify-center p-4`}>
       <button
         type="button"
         aria-label="Close edit station modal"
@@ -126,47 +122,7 @@ export default function EditStationModal({
             />
           </label>
 
-          <div className="p-3 rounded-lg bg-[#080c14] border border-border-line space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-mono font-semibold text-slate-300 flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[16px] text-primary-container">pin_drop</span>
-                Location
-              </span>
-              <button
-                type="button"
-                onClick={onRepickLocation}
-                className="text-[11px] font-mono px-2.5 py-1 rounded-md bg-card-bg-subtle border border-border-line text-primary-container hover:bg-slate-700 transition-colors flex items-center gap-1"
-              >
-                <span className="material-symbols-outlined text-[14px]">map</span>
-                Re-pick on Map
-              </button>
-            </div>
-            <p className="text-[10px] text-on-surface-variant -mt-1">
-              Click &quot;Re-pick on Map&quot; then click the new spot, or fine-tune the coordinates directly below.
-            </p>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block">
-                <span className="text-[10px] font-mono text-slate-400 block mb-1">Latitude</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={latitude}
-                  onChange={(e) => setLatitude(e.target.value)}
-                  className="w-full bg-card-bg border border-border-line rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-cyan-400"
-                />
-              </label>
-              <label className="block">
-                <span className="text-[10px] font-mono text-slate-400 block mb-1">Longitude</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={longitude}
-                  onChange={(e) => setLongitude(e.target.value)}
-                  className="w-full bg-card-bg border border-border-line rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-cyan-400"
-                />
-              </label>
-            </div>
-          </div>
+          <LocationFields value={location} onChange={setLocation} onPickOnMap={onRepickLocation} />
         </div>
 
         <div className="px-5">
