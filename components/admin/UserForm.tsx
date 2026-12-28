@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { User, Station } from "@/lib/types";
+import { ROLE_DESCRIPTIONS } from "@/lib/mockAuth";
 import SearchableToggleList from "@/components/dashboard/SearchableToggleList";
 
 interface UserFormProps {
@@ -13,11 +14,10 @@ interface UserFormProps {
   error?: string | null;
 }
 
-const ROLE_OPTIONS: { value: User["role"]; label: string }[] = [
-  { value: "station_operator", label: "Station Operator (Read/Calibrate)" },
-  { value: "administrator", label: "Administrator" },
-  { value: "technical_team", label: "Technical Team (Full Write)" },
-];
+const ROLE_OPTIONS = (["station_operator", "administrator", "technical_team"] as const).map((value) => ({
+  value,
+  label: ROLE_DESCRIPTIONS[value],
+}));
 
 /**
  * Add/edit user modal — matches POST /users and PATCH /users/{id}
@@ -41,9 +41,8 @@ const ROLE_OPTIONS: { value: User["role"]; label: string }[] = [
  */
 function generateTempPassword() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-  let out = "";
-  for (let i = 0; i < 12; i++) out += chars[Math.floor(Math.random() * chars.length)];
-  return out;
+  const random = crypto.getRandomValues(new Uint32Array(12));
+  return Array.from(random, (n) => chars[n % chars.length]).join("");
 }
 
 export default function UserForm({ stations, editingUser, onSave, onCancel, isSaving = false, error = null }: UserFormProps) {
@@ -133,7 +132,7 @@ export default function UserForm({ stations, editingUser, onSave, onCancel, isSa
           </div>
 
           <label className="block">
-            <span className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">Security Role</span>
+            <span className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">Role</span>
             <select
               value={role}
               onChange={(e) => setRole(e.target.value as User["role"])}

@@ -1,20 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { User, Station } from "@/lib/types";
+import { ROLE_DESCRIPTIONS } from "@/lib/mockAuth";
 
 interface UserTableProps {
   users: User[];
+  /** Unfiltered number of users, for "Showing N of M". */
+  totalCount: number;
+  currentUserId: string;
   stations: Station[];
   onEdit: (user: User) => void;
   onDeleteUser: (user: User) => void;
 }
-
-const ROLE_LABELS: Record<User["role"], string> = {
-  technical_team: "Technical Team (Full Write)",
-  administrator: "Administrator",
-  station_operator: "Station Operator (Read/Calibrate)",
-};
 
 const ROLE_BADGE_STYLES: Record<User["role"], string> = {
   technical_team: "bg-primary-container/15 text-primary-container",
@@ -52,28 +50,26 @@ function initials(name: string) {
  */
 export default function UserTable({
   users,
+  totalCount,
+  currentUserId,
   stations,
   onEdit,
   onDeleteUser,
 }: UserTableProps) {
-  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<User | null>(null);
+
+  useEffect(() => {
+    if (!pendingDelete) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPendingDelete(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pendingDelete]);
 
   function stationNames(ids: string[]) {
     if (ids.length === 0) return "—";
     return ids.map((id) => stations.find((s) => s.id === id)?.name ?? "Unknown").join(", ");
-  }
-
-  function handleDeleteClick(user: User) {
-    if (confirmingDeleteId === user.id) {
-      setConfirmingDeleteId(null);
-      onDeleteUser(user);
-    } else {
-      setConfirmingDeleteId(user.id);
-      // Give the confirm state an expiry so an accidental second click
-      // days later doesn't delete someone — matches the pattern already
-      // used for other transient states in this app.
-      setTimeout(() => setConfirmingDeleteId((current) => (current === user.id ? null : current)), 4000);
-    }
   }
 
   return (
@@ -82,23 +78,23 @@ export default function UserTable({
         <table className="w-full text-left font-mono text-xs">
           <thead>
             <tr className="bg-[#080c14] text-on-surface-variant uppercase tracking-wider text-[11px]">
-              <th className="py-3 px-4">User &amp; Identity</th>
-              <th className="py-3 px-4">Official Email</th>
-              <th className="py-3 px-4">Security Role</th>
+              <th className="py-3 px-4">User</th>
+              <th className="py-3 px-4">Email</th>
+              <th className="py-3 px-4">Role</th>
               <th className="py-3 px-4">Assigned Stations</th>
-              <th className="py-3 px-4 text-right">Governance</th>
+              <th className="py-3 px-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border-line text-slate-300">
             {users.length === 0 ? (
               <tr>
                 <td colSpan={5} className="px-4 py-10 text-center text-slate-500">
-                  No users yet.
+                  {totalCount === 0 ? "No users yet." : "No users match these filters."}
                 </td>
               </tr>
             ) : (
               users.map((user, i) => {
-                const confirmingDelete = confirmingDeleteId === user.id;
+                const isSelf = user.id === currentUserId;
                 return (
                   <tr
                     key={user.id}
@@ -126,7 +122,7 @@ export default function UserTable({
                         className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-semibold ${ROLE_BADGE_STYLES[user.role]}`}
                       >
                         <span className={`w-1.5 h-1.5 rounded-full ${ROLE_DOT[user.role]}`} />
-                        {ROLE_LABELS[user.role]}
+                        {ROLE_DESCRIPTIONS[user.role]}
                       </span>
                     </td>
                     <td className="py-3.5 px-4">
@@ -135,7 +131,7 @@ export default function UserTable({
                           {user.role === "station_operator" ? "sensors" : "hub"}
                         </span>
                         <span>
-                          {user.role === "station_operator" ? stationNames(user.stationIds) : "All Stations (Network Wide)"}
+                          {user.role === "station_operator" ? stationNames(user.stationIds) : (user.stationIds.length ? stationNames(user.stationIds) : "All stations")}
                         </span>
                       </div>
                     </td>
@@ -145,24 +141,23 @@ export default function UserTable({
                           type="button"
                           onClick={() => onEdit(user)}
                           title="Edit Permissions"
+                          aria-label={`Edit ${user.name}`}
                           className="p-1.5 rounded bg-card-bg-subtle hover:bg-slate-700 text-on-surface-variant hover:text-primary-container transition-colors"
                         >
                           <span className="material-symbols-outlined text-[16px]">edit</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteClick(user)}
-                          title={confirmingDelete ? "Click again to confirm delete" : "Delete User"}
-                          className={`p-1.5 rounded transition-colors ${
-                            confirmingDelete
-                              ? "bg-error/20 text-error"
-                              : "bg-card-bg-subtle hover:bg-slate-700 text-on-surface-variant hover:text-error"
-                          }`}
-                        >
-                          <span className="material-symbols-outlined text-[16px]">
-                            {confirmingDelete ? "warning" : "person_remove"}
-                          </span>
-                        </button>
+                        {/* A disabled button shows no tooltip in some browsers, so the span carries it. */}
+                        <span title={isSelf ? "You can't delete your own account" : "Delete user"}>
+                          <button
+                            type="button"
+                            onClick={() => setPendingDelete(user)}
+                            disabled={isSelf}
+                            aria-label={isSelf ? "You can't delete your own account" : `Delete ${user.name}`}
+                            className="p-1.5 rounded bg-card-bg-subtle hover:bg-slate-700 text-on-surface-variant hover:text-error transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                          >
+                            <span className="material-symbols-outlined text-[16px]">person_remove</span>
+                          </button>
+                        </span>
                       </div>
                     </td>
                   </tr>
@@ -173,12 +168,50 @@ export default function UserTable({
         </table>
       </div>
       <div className="bg-[#080c14] px-4 py-2.5 flex items-center justify-between flex-wrap gap-2 font-mono text-[11px] text-on-surface-variant">
-        <div className="flex items-center gap-2">
-          <span>SHOWING {users.length} OF {users.length} REGISTERED SYSTEM OPERATORS</span>
-          <span>•</span>
-          <span className="text-primary-container font-semibold">ALL SESSIONS ENCRYPTED TLS 1.3</span>
-        </div>
+        <span>
+          Showing {users.length} of {totalCount} users
+        </span>
       </div>
+
+      {pendingDelete && (
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setPendingDelete(null)} />
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-user-title"
+            aria-describedby="delete-user-text"
+            className="relative w-full max-w-sm bg-card-bg border border-border-hover rounded-2xl shadow-2xl p-5 space-y-3"
+          >
+            <h2 id="delete-user-title" className="text-base font-bold text-white">
+              Delete {pendingDelete.name}?
+            </h2>
+            <p id="delete-user-text" className="text-sm text-slate-300 break-words">
+              {pendingDelete.email} will no longer be able to sign in.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setPendingDelete(null)}
+                className="px-4 py-2 rounded-lg border border-border-line text-slate-300 hover:bg-slate-800/50 text-sm"
+              >
+                Keep
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteUser(pendingDelete);
+                  setPendingDelete(null);
+                }}
+                className="px-4 py-2 rounded-lg bg-error/20 text-error font-bold text-sm hover:bg-error/30"
+              >
+                Delete user
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

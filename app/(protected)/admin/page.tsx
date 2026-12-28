@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import UserTable from "@/components/admin/UserTable";
 import UserForm from "@/components/admin/UserForm";
 import SettingsPanel from "@/components/admin/SettingsPanel";
@@ -10,7 +10,8 @@ import AdminLoading from "./loading";
 import type { User } from "@/lib/types";
 import { type AdminSettings } from "@/lib/adminSettings";
 import { useAdminSettings } from "@/lib/AdminSettingsContext";
-import { ROLE_LABELS } from "@/lib/mockAuth";
+import { ROLE_DESCRIPTIONS, ROLE_LABELS } from "@/lib/mockAuth";
+import { downloadText, toCsv } from "@/lib/csv";
 import { useAuth } from "@/lib/AuthContext";
 import { apiFetch, ApiError } from "@/lib/api";
 
@@ -45,6 +46,18 @@ import { apiFetch, ApiError } from "@/lib/api";
  */
 
 type Tab = "rbac" | "system";
+
+/** Takes newly saved settings without losing fields still being edited.
+ * draft 06:00, before 08:00, saved 08:00 -> 06:00 (your edit is kept)
+ * draft 08:00, before 08:00, saved 07:00 -> 07:00 (someone else's change) */
+function rebaseDraft(draft: AdminSettings, before: AdminSettings, saved: AdminSettings): AdminSettings {
+  const next = { ...saved };
+  function keepEdit<K extends keyof AdminSettings>(key: K) {
+    if (draft[key] !== before[key]) next[key] = draft[key];
+  }
+  (Object.keys(saved) as (keyof AdminSettings)[]).forEach(keepEdit);
+  return next;
+}
 
 export default function AdminPage() {
   const { user } = useAuth();
@@ -91,9 +104,11 @@ export default function AdminPage() {
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
 
+  const previousSaved = useRef(savedSettings);
   useEffect(() => {
-    setDraftSettings(savedSettings);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const before = previousSaved.current;
+    previousSaved.current = savedSettings;
+    setDraftSettings((draft) => rebaseDraft(draft, before, savedSettings));
   }, [savedSettings]);
 
   const isDirty = JSON.stringify(draftSettings) !== JSON.stringify(savedSettings);
@@ -198,7 +213,8 @@ export default function AdminPage() {
 
   const filteredUsers = users.filter((u) => {
     if (roleFilter !== "all" && u.role !== roleFilter) return false;
-    if (stationFilter !== "all" && !u.stationIds.includes(stationFilter)) return false;
+    // Administrators and the Technical Team see every station.
+    if (stationFilter !== "all" && u.role === "station_operator" && !u.stationIds.includes(stationFilter)) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       if (!u.name.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q)) return false;
@@ -207,37 +223,27 @@ export default function AdminPage() {
   });
 
   function handleExportRoster() {
-    const header = ["Name", "Email", "Role", "Stations"];
     const rows = users.map((u) => {
-      const stationNames = u.stationIds
-        .map((id) => stations.find((s) => s.id === id)?.name ?? id)
-        .join("; ");
-      return [u.name, u.email, u.role, stationNames || "All"];
+      const names = u.stationIds.map((id) => stations.find((s) => s.id === id)?.name ?? "Unknown").join("; ");
+      return [u.name, u.email, ROLE_DESCRIPTIONS[u.role], u.role === "station_operator" ? names : "All stations"];
     });
-    const csv = [header, ...rows].map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "user-roster.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadText("user-roster.csv", toCsv(["Name", "Email", "Role", "Stations"], rows));
   }
 
   const TABS: { id: Tab; label: string; icon: string; badge?: string }[] = [
-    { id: "rbac", label: "User Management & RBAC", icon: "manage_accounts", badge: `${users.length} Active` },
+    { id: "rbac", label: "Users & Roles", icon: "manage_accounts", badge: usersStatus === "ready" ? String(users.length) : undefined },
     { id: "system", label: "System & Map Preferences", icon: "tune" },
   ];
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className={`flex flex-col gap-5 ${activeTab === "system" ? "pb-44 sm:pb-28" : ""}`}>
       {/* HUD strip */}
       <div className="w-full bg-card-bg rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 border border-border-line font-mono text-xs">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-[18px] text-primary-container">shield_lock</span>
             <span className="text-primary-container font-bold tracking-wider">
-              SECURITY &amp; ACCESS GOVERNANCE
+              USERS &amp; SETTINGS
             </span>
           </div>
         </div>
@@ -325,7 +331,7 @@ export default function AdminPage() {
                   onChange={(e) => setStationFilter(e.target.value)}
                   className="bg-transparent text-white font-mono text-xs focus:outline-none cursor-pointer"
                 >
-                  <option value="all">All Nodes</option>
+                  <option value="all">All Stations</option>
                   {stations.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
@@ -352,14 +358,14 @@ export default function AdminPage() {
                 className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-container text-slate-950 font-bold text-xs shadow-md hover:bg-primary transition-all"
               >
                 <span className="material-symbols-outlined text-[18px]">person_add</span>
-                <span>+ Add New User</span>
+                <span>Add New User</span>
               </button>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3 font-mono">
-            <MetricChip label="TOTAL OPERATORS" value={String(users.length).padStart(2, "0")} unit="Registered" icon="groups" color="text-primary-container" />
-            <MetricChip label="STATION PERMISSIONS" value={String(stations.length).padStart(2, "0")} unit="Active AWS Hubs" icon="cell_tower" color="text-tertiary" />
+            <MetricChip label="TOTAL USERS" value={String(users.length).padStart(2, "0")} unit="Registered" icon="groups" color="text-primary-container" />
+            <MetricChip label="TOTAL STATIONS" value={String(stations.length).padStart(2, "0")} unit="Weather stations" icon="cell_tower" color="text-tertiary" />
           </div>
 
           {deleteError && (
@@ -370,8 +376,11 @@ export default function AdminPage() {
 
           <UserTable
             users={filteredUsers}
+            totalCount={users.length}
+            currentUserId={user.id}
             stations={stations}
             onEdit={(user) => {
+              setSaveUserError(null);
               setEditingUser(user);
               setIsAddingUser(false);
             }}
@@ -397,47 +406,49 @@ export default function AdminPage() {
         />
       )}
 
-      {/* Persistent publish/discard bar */}
-      <div className="sticky bottom-3 z-30 bg-card-bg-subtle/95 backdrop-blur-md rounded-2xl p-3 flex items-center justify-between flex-wrap gap-3 shadow-xl border border-border-line">
-        <div className="flex items-center gap-3">
-          <span className={`w-2.5 h-2.5 rounded-full ${isDirty ? "bg-secondary animate-pulse" : "bg-primary-container"}`} />
-          <div className="flex flex-col">
-            <span className="font-mono text-xs font-semibold text-white">
-              {isDirty ? "Unpublished Changes" : "Configuration Registry Ready"}
-            </span>
-            {publishError ? (
-              <span className="font-mono text-[11px] text-error">{publishError}</span>
-            ) : (
-              <span className="font-mono text-[11px] text-on-surface-variant">
-                {isDirty
-                  ? "Pending changes apply to everyone once published."
-                  : "All settings are saved and in sync."}
+      {/* Publish bar: only the settings tab has anything to publish */}
+      {activeTab === "system" && (
+        <div className="fixed bottom-4 inset-x-4 mx-auto max-w-[1100px] z-30 bg-card-bg-subtle/95 backdrop-blur-md rounded-2xl p-3 flex items-center justify-between flex-wrap gap-3 shadow-xl border border-border-line">
+          <div className="flex items-center gap-3">
+            <span className={`w-2.5 h-2.5 rounded-full ${isDirty ? "bg-secondary animate-pulse" : "bg-primary-container"}`} />
+            <div className="flex flex-col">
+              <span className="font-mono text-xs font-semibold text-white">
+                {isDirty ? "Unpublished changes" : "No unsaved changes"}
               </span>
-            )}
+              {publishError ? (
+                <span className="font-mono text-[11px] text-error">{publishError}</span>
+              ) : (
+                <span className="font-mono text-[11px] text-on-surface-variant">
+                  {isDirty
+                    ? "Pending changes apply to everyone once published."
+                    : "All settings are saved."}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleDiscard}
+              disabled={!isDirty}
+              className="px-3 py-2 rounded-xl bg-card-bg hover:bg-slate-700 text-on-surface-variant hover:text-white font-mono text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed border border-border-line"
+            >
+              Discard Edits
+            </button>
+            <button
+              type="button"
+              onClick={handlePublish}
+              disabled={!isDirty || isPublishing}
+              className="flex items-center gap-2 px-5 py-2 rounded-xl bg-primary-container text-slate-950 font-bold text-xs shadow-md hover:bg-primary transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <span className={`material-symbols-outlined text-[18px] ${isPublishing ? "animate-spin" : ""}`}>
+                {isPublishing ? "progress_activity" : "save"}
+              </span>
+              <span>{isPublishing ? "Publishing…" : "Publish Changes"}</span>
+            </button>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={handleDiscard}
-            disabled={!isDirty}
-            className="px-3 py-2 rounded-xl bg-card-bg hover:bg-slate-700 text-on-surface-variant hover:text-white font-mono text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed border border-border-line"
-          >
-            Discard Edits
-          </button>
-          <button
-            type="button"
-            onClick={handlePublish}
-            disabled={!isDirty || isPublishing}
-            className="flex items-center gap-2 px-5 py-2 rounded-xl bg-primary-container text-slate-950 font-bold text-xs shadow-md hover:bg-primary transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <span className={`material-symbols-outlined text-[18px] ${isPublishing ? "animate-spin" : ""}`}>
-              {isPublishing ? "progress_activity" : "save"}
-            </span>
-            <span>{isPublishing ? "Publishing…" : "Publish Changes"}</span>
-          </button>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

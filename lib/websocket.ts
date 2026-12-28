@@ -13,15 +13,19 @@ export interface ReadingMessage {
   station_id: string;
   reading: Record<string, unknown>;
 }
+
 export interface StatusMessage {
   station_id: string;
   status: "online" | "offline";
 }
+
 export type SocketMessage = ReadingMessage | StatusMessage;
 
 type MessageHandler = (data: SocketMessage) => void;
 type ResyncHandler = () => void;
+
 export type SocketConnectionState = "connecting" | "open" | "closed";
+
 type ConnectionStateHandler = (state: SocketConnectionState) => void;
 
 const MAX_RECONNECT_DELAY_MS = 30_000;
@@ -40,26 +44,33 @@ export class DashboardSocket {
 
   connect() {
     if (typeof WebSocket === "undefined") return; // SSR guard
+
     this.manuallyClosed = false;
-    if (this.ws && this.connectionState !== "closed") return; // already connecting/open
+
+    if (this.ws && this.connectionState !== "closed") return;
+
     // Drop any pending retry, or it would open a second socket later.
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+
     this.openSocket();
   }
 
   disconnect() {
     this.manuallyClosed = true;
+
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+
     this.ws?.close();
     this.ws = null;
     this.subscribedStations.clear();
     this.reconnectAttempt = 0;
+
     this.setConnectionState("closed");
   }
 
@@ -76,12 +87,15 @@ export class DashboardSocket {
    * another subscriber elsewhere in the app may still want them.
    */
   subscribe(stationId: string, handler: MessageHandler) {
-    if (!stationId) return () => {}; // never send {"subscribe": ""}
+    if (!stationId) return () => {};
+
     this.subscribedStations.add(stationId);
     this.handlers.add(handler);
+
     if (this.connectionState === "open") {
       this.ws?.send(JSON.stringify({ subscribe: stationId }));
     }
+
     return () => {
       this.handlers.delete(handler);
     };
@@ -101,11 +115,14 @@ export class DashboardSocket {
     return () => this.resyncHandlers.delete(handler);
   }
 
-  /** Fires immediately with the current state, then on every change — lets
-   * a hook show "reconnecting…" rather than silently going stale. */
+  /**
+   * Fires immediately with the current state, then on every change — lets
+   * a hook show "reconnecting…" rather than silently going stale.
+   */
   onConnectionStateChange(handler: ConnectionStateHandler) {
     this.connectionStateHandlers.add(handler);
     handler(this.connectionState);
+
     return () => this.connectionStateHandlers.delete(handler);
   }
 
@@ -115,16 +132,25 @@ export class DashboardSocket {
   }
 
   private openSocket() {
-    const url = process.env.NEXT_PUBLIC_WS_URL ?? "/ws";
+    // Connect to the same origin as the frontend.
+    // Nginx routes /ws to the Django Channels backend.
+    const protocol =
+      window.location.protocol === "https:" ? "wss:" : "ws:";
+
+    const url = `${protocol}//${window.location.host}/ws`;
+
     this.setConnectionState("connecting");
+
     const ws = new WebSocket(url);
     this.ws = ws;
 
     ws.onopen = () => {
-      if (this.ws !== ws) return; // a newer socket superseded this one
+      if (this.ws !== ws) return;
+
       this.reconnectAttempt = 0;
       this.setConnectionState("open");
       this.resyncHandlers.forEach((h) => h());
+
       for (const stationId of this.subscribedStations) {
         ws.send(JSON.stringify({ subscribe: stationId }));
       }
@@ -132,6 +158,7 @@ export class DashboardSocket {
 
     ws.onmessage = (event) => {
       if (this.ws !== ws) return;
+
       try {
         const data = JSON.parse(event.data) as SocketMessage;
         this.handlers.forEach((h) => h(data));
@@ -143,10 +170,18 @@ export class DashboardSocket {
 
     ws.onclose = () => {
       if (this.ws !== ws) return;
+
       this.setConnectionState("closed");
+
       if (this.manuallyClosed) return;
-      const delay = Math.min(MAX_RECONNECT_DELAY_MS, BASE_RECONNECT_DELAY_MS * 2 ** this.reconnectAttempt);
+
+      const delay = Math.min(
+        MAX_RECONNECT_DELAY_MS,
+        BASE_RECONNECT_DELAY_MS * 2 ** this.reconnectAttempt
+      );
+
       this.reconnectAttempt += 1;
+
       this.reconnectTimer = setTimeout(() => this.openSocket(), delay);
     };
 

@@ -1,174 +1,231 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { AdminSettings } from "@/lib/adminSettings";
+import { useAuth } from "@/lib/AuthContext";
 import { useStationContext } from "@/lib/StationContext";
+import { formatStationDayLabel, stationDayRange } from "@/lib/stationDay";
+import { useNow } from "@/lib/useNow";
 
 interface SettingsPanelProps {
   draft: AdminSettings;
   onChange: (patch: Partial<AdminSettings>) => void;
 }
 
-/**
- * System & Map Preferences tab. Basemap theme is genuinely wired — it's
- * the same lib/adminSettings.ts the Station Map screen reads on mount
- * (see app/(protected)/stations/page.tsx).
- */
-export default function SettingsPanel({ draft, onChange }: SettingsPanelProps) {
-  const { stations } = useStationContext();
-  const regionBounds = stations.length === 0 ? null : stations.reduce(
-    (acc, s) => ({
-      minLat: Math.min(acc.minLat, s.latitude),
-      maxLat: Math.max(acc.maxLat, s.latitude),
-      minLng: Math.min(acc.minLng, s.longitude),
-      maxLng: Math.max(acc.maxLng, s.longitude),
-    }),
-    { minLat: 90, maxLat: -90, minLng: 180, maxLng: -180 }
-  );
+const CARD = "bg-card-bg p-4 rounded-2xl border border-border-line shadow-sm flex flex-col gap-3";
+const INPUT =
+  "w-28 bg-[#080c14] border border-border-line rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-cyan-400";
+const HINT = "text-xs text-on-surface-variant";
+
+const MAP_THEMES = [
+  { value: "dark", label: "Dark" },
+  { value: "light", label: "Light" },
+] as const;
+
+/** -15.388 -> "15.388°S"; 34.017 (longitude) -> "34.017°E" */
+function degrees(value: number, positive: "N" | "E", negative: "S" | "W") {
+  return `${Math.abs(value).toFixed(3)}°${value < 0 ? negative : positive}`;
+}
+
+/** Text is held locally so the field can be empty or half-typed ("0.") without
+ * snapping back. With `max` it clamps as you type: 0 -> 1, 2000 -> 1440.
+ * Without, values under `min` are raised when you leave the field. */
+function NumberField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max?: number;
+  step: number;
+  onCommit: (value: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+
+  useEffect(() => {
+    setText((current) => (current !== "" && Number(current) === value ? current : String(value)));
+  }, [value]);
+
+  function handleChange(raw: string) {
+    setText(raw);
+    if (raw === "") return;
+    let next = Number(raw);
+    if (max !== undefined) {
+      next = Math.min(max, Math.max(min, Math.round(next)));
+      setText(String(next));
+    }
+    if (next >= min) onCommit(next);
+  }
+
+  function handleBlur() {
+    if (text !== "" && Number(text) < min) {
+      onCommit(min);
+      setText(String(min));
+    } else if (text === "") {
+      setText(String(value));
+    }
+  }
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* Basemap theme */}
-      <div className="bg-card-bg p-4 rounded-2xl border border-border-line shadow-sm flex flex-col gap-4 max-w-xl">
-        <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-[20px] text-primary-container">map</span>
-          <h2 className="text-sm font-bold text-white">Basemap Display Theme</h2>
-        </div>
-        <p className="text-xs text-on-surface-variant">
-          Default cartographic layer for the Station Management Map — takes effect next time that screen loads.
-        </p>
-        <div className="flex flex-col gap-2.5">
-          <label
-            className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition-colors ${
-              draft.mapTheme === "dark" ? "bg-card-bg-subtle border border-cyan-500/30" : "bg-[#080c14] hover:bg-card-bg-subtle border border-transparent"
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <input
-                type="radio"
-                name="basemap"
-                checked={draft.mapTheme === "dark"}
-                onChange={() => onChange({ mapTheme: "dark" })}
-                className="accent-cyan-400"
-              />
-              <div>
-                <div className={`text-xs font-mono font-semibold ${draft.mapTheme === "dark" ? "text-primary-container" : "text-white"}`}>
-                  Dark Theme
-                </div>
-                <div className="text-[10px] text-on-surface-variant font-mono">
-                  High-contrast slate foundation with cyan/amber highlights.
-                </div>
-              </div>
-            </div>
-            {draft.mapTheme === "dark" && (
-              <span className="px-2 py-0.5 rounded bg-primary-container/20 text-primary-container font-mono text-[10px] font-bold">
-                ACTIVE
-              </span>
-            )}
-          </label>
-          <label
-            className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition-colors ${
-              draft.mapTheme === "light" ? "bg-card-bg-subtle border border-cyan-500/30" : "bg-[#080c14] hover:bg-card-bg-subtle border border-transparent"
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <input
-                type="radio"
-                name="basemap"
-                checked={draft.mapTheme === "light"}
-                onChange={() => onChange({ mapTheme: "light" })}
-                className="accent-cyan-400"
-              />
-              <div>
-                <div className={`text-xs font-mono font-semibold ${draft.mapTheme === "light" ? "text-primary-container" : "text-white"}`}>
-                  Light Theme
-                </div>
-                <div className="text-[10px] text-on-surface-variant font-mono">
-                  Calibrated low-reflection theme for daylight control towers.
-                </div>
-              </div>
-            </div>
-            {draft.mapTheme === "light" && (
-              <span className="px-2 py-0.5 rounded bg-primary-container/20 text-primary-container font-mono text-[10px] font-bold">
-                ACTIVE
-              </span>
-            )}
-          </label>
-          <div className="flex items-center justify-between p-3 rounded-xl bg-[#080c14] opacity-60">
-            <div>
-              <div className="text-xs font-mono font-semibold text-slate-400">Satellite Hybrid</div>
-              <div className="text-[10px] text-on-surface-variant font-mono">
-                Needs a satellite tile provider — not connected yet.
-              </div>
-            </div>
-            <span className="font-mono text-[10px] text-slate-500">COMING SOON</span>
+    <label className="block">
+      <span className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">{label}</span>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={text}
+        onChange={(e) => handleChange(e.target.value)}
+        onBlur={handleBlur}
+        className={INPUT}
+      />
+    </label>
+  );
+}
+
+function CardTitle({ icon, title }: { icon: string; title: string }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="material-symbols-outlined text-[20px] text-primary-container">{icon}</span>
+      <h2 className="text-sm font-bold text-white">{title}</h2>
+    </div>
+  );
+}
+
+export default function SettingsPanel({ draft, onChange }: SettingsPanelProps) {
+  const { user } = useAuth();
+  const { stations } = useStationContext();
+  const now = useNow(60_000);
+  const day = stationDayRange(now, draft.stationDayStart);
+  const lats = stations.map((s) => s.latitude);
+  const lngs = stations.map((s) => s.longitude);
+  const region =
+    stations.length === 0
+      ? "Region covered by your stations: no stations yet"
+      : `Region covered by your stations: ${degrees(Math.min(...lats), "N", "S")} to ${degrees(Math.max(...lats), "N", "S")}, ` +
+        `${degrees(Math.min(...lngs), "E", "W")} to ${degrees(Math.max(...lngs), "E", "W")} · ` +
+        `${stations.length} ${stations.length === 1 ? "station" : "stations"}`;
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5 items-start">
+      <div className={CARD}>
+        <CardTitle icon="schedule" title="Station Day" />
+        <div>
+          <span className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">
+            Station day starts at (CAT)
+          </span>
+          <div className="flex items-center gap-2">
+            {(["Hour", "Minute"] as const).map((part, index) => (
+              <select
+                key={part}
+                aria-label={`Station day start ${part.toLowerCase()}`}
+                value={draft.stationDayStart.split(":")[index]}
+                onChange={(e) => {
+                  const next = draft.stationDayStart.split(":");
+                  next[index] = e.target.value;
+                  onChange({ stationDayStart: next.join(":") });
+                }}
+                className="w-20 bg-[#080c14] border border-border-line rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-cyan-400 [color-scheme:dark]"
+              >
+                {Array.from({ length: index === 0 ? 24 : 60 }, (_, n) => String(n).padStart(2, "0")).map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            ))}
           </div>
         </div>
+        <p className={HINT}>
+          A station day doesn&apos;t run midnight to midnight. It runs 24 hours from this time and ends one minute
+          before the same time the next morning. Today&apos;s high and low, daily rain, exports and scheduled reports
+          use it.
+        </p>
+        <p className="text-xs font-mono text-primary-container">
+          Current station day: {formatStationDayLabel(day.start)}
+        </p>
+        <p className={HINT}>
+          Changing this does not alter stored readings; it changes how they are grouped from now on.
+        </p>
       </div>
 
-      {/* Sensor & QA tolerances — previously hardcoded in the dashboard */}
-      <div className="bg-card-bg p-4 rounded-2xl border border-border-line shadow-sm flex flex-col gap-4">
-        <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-[20px] text-secondary">tune</span>
-          <h2 className="text-sm font-bold text-white">Sensor &amp; QA Tolerances</h2>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <label className="block">
-            <span className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">
-              Sensor Agreement Tolerance (°C)
-            </span>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                step="0.1"
-                min="0.1"
-                value={draft.sensorAgreementToleranceC}
-                onChange={(e) =>
-                  onChange({ sensorAgreementToleranceC: Math.max(0.1, Number(e.target.value) || 0.1) })
-                }
-                className="w-24 bg-[#080c14] border border-border-line rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-cyan-400"
-              />
-              <span className="text-[10px] text-on-surface-variant font-mono">
-                Max BMP360/SHT31 diagnostic delta from the primary MCP9808 reading before it&apos;s
-                flagged as degraded.
-              </span>
-            </div>
-          </label>
-          <label className="block">
-            <span className="text-xs font-mono font-semibold text-slate-300 block mb-1.5">
-              Rain Gauge Variance Tolerance (%)
-            </span>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                step="0.5"
-                min="0.5"
-                value={draft.rainGaugeVarianceTolerancePct}
-                onChange={(e) =>
-                  onChange({ rainGaugeVarianceTolerancePct: Math.max(0.5, Number(e.target.value) || 0.5) })
-                }
-                className="w-24 bg-[#080c14] border border-border-line rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-cyan-400"
-              />
-              <span className="text-[10px] text-on-surface-variant font-mono">
-                Max acceptable difference between the two 451A rain gauges before flagging a
-                variance warning.
-              </span>
-            </div>
-          </label>
-        </div>
+      <div className={CARD}>
+        <CardTitle icon="sensors_off" title="Offline Detection" />
+        {user.role === "technical_team" ? (
+          <>
+            <NumberField
+              label="Offline after (minutes without data)"
+              value={draft.offlineThresholdMinutes}
+              min={1}
+              max={1440}
+              step={1}
+              onCommit={(offlineThresholdMinutes) => onChange({ offlineThresholdMinutes })}
+            />
+            <p className={HINT}>Visible to the Technical Team only. Applies to every station and every screen.</p>
+          </>
+        ) : (
+          <p className={HINT}>
+            A station is shown as offline after {draft.offlineThresholdMinutes}{" "}
+            {draft.offlineThresholdMinutes === 1 ? "minute" : "minutes"} without data. This is set by the Technical
+            Team.
+          </p>
+        )}
       </div>
 
-      {/* Real geo-spatial reference, replacing the mockup's stock photo */}
-      <div className="bg-card-bg p-4 rounded-2xl border border-border-line shadow-sm flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-2">
-          <span className="material-symbols-outlined text-[18px] text-primary-container">public</span>
-          <span className="font-mono text-xs text-white font-semibold">
-            {regionBounds
-              ? `REGIONAL BOUNDING BOX: ${regionBounds.minLat.toFixed(3)}S, ${regionBounds.minLng.toFixed(3)}E → ${Math.abs(
-                  regionBounds.maxLat
-                ).toFixed(3)}S, ${regionBounds.maxLng.toFixed(3)}E`
-              : "REGIONAL BOUNDING BOX: no stations"}
-          </span>
-        </div>
+      <div className={CARD}>
+        <CardTitle icon="tune" title="Sensor & QA Tolerances" />
+        <NumberField
+          label="Sensor agreement tolerance (°C)"
+          value={draft.sensorAgreementToleranceC}
+          min={0.1}
+          step={0.1}
+          onCommit={(sensorAgreementToleranceC) => onChange({ sensorAgreementToleranceC })}
+        />
+        <p className={HINT}>
+          How far a backup temperature sensor may differ from the main one before it is flagged. Minimum 0.1.
+        </p>
+        <NumberField
+          label="Rain gauge variance tolerance (%)"
+          value={draft.rainGaugeVarianceTolerancePct}
+          min={0.5}
+          step={0.5}
+          onCommit={(rainGaugeVarianceTolerancePct) => onChange({ rainGaugeVarianceTolerancePct })}
+        />
+        <p className={HINT}>How far the two rain gauges may differ before a warning is shown. Minimum 0.5.</p>
+      </div>
+
+      <div className={CARD}>
+        <CardTitle icon="map" title="Map Theme" />
+        <p className={HINT}>Default map style; each person can still choose their own on the Map screen.</p>
+        {MAP_THEMES.map((theme) => (
+          <label
+            key={theme.value}
+            className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer border transition-colors ${
+              draft.mapTheme === theme.value
+                ? "bg-card-bg-subtle border-cyan-500/30"
+                : "bg-[#080c14] border-transparent hover:bg-card-bg-subtle"
+            }`}
+          >
+            <input
+              type="radio"
+              name="basemap"
+              checked={draft.mapTheme === theme.value}
+              onChange={() => onChange({ mapTheme: theme.value })}
+              className="accent-cyan-400"
+            />
+            <span className="text-xs font-mono font-semibold text-white">{theme.label}</span>
+          </label>
+        ))}
+      </div>
+
+      <div className="col-span-full bg-card-bg p-4 rounded-2xl border border-border-line shadow-sm flex items-center gap-2">
+        <span className="material-symbols-outlined text-[18px] text-primary-container">public</span>
+        <span className="font-mono text-xs text-white">{region}</span>
       </div>
     </div>
   );
